@@ -8,3 +8,7 @@ DerivedData/
 Shared/.build/
 supabase/.temp/
 .env
+
+# XcodeGen-generated Info.plists
+ios/MetaAdz/Info.plist
+macos/MetaAdzMac/Info.plist
