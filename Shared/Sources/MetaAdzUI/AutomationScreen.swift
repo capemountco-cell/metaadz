@@ -28,7 +28,7 @@ enum RuleCatalog {
         switch kind {
         case "pause_no_purchases": return "Pauses after enough days and spend with zero Stripe-confirmed purchases. Never based on CTR."
         case "pause_high_cpa": return "Pauses when Stripe CPA stays above a multiple of your target CPA."
-        case "scale_winner": return "Raises budget in small steps when Stripe purchases beat target CPA and the ad set used nearly all of yester's budget, within your caps. Stops before season end."
+        case "scale_winner": return "Raises budget in small steps when Stripe purchases beat target CPA and the ad set used nearly all of yesterday's budget, within your caps. Stops before season end."
         case "season_end_pause": return "Pauses everything in scope when the season end date arrives."
         default: return ""
         }
