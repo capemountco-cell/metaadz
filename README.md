@@ -47,7 +47,7 @@ secret is prefixed `metaadz`, so nothing collides (it currently lives in the `fi
 | `METAADZ_META_LOGIN_CONFIG_ID` | optional | Facebook Login for Business configuration id. |
 | `METAADZ_META_REDIRECT_URI` | optional | OAuth callback override (default `…/functions/v1/metaadz-api/connections/meta/callback`; add it to the Meta app's valid redirect URIs). |
 | `METAADZ_META_GRAPH_VERSION` | optional | Defaults to `v24.0`. |
-| `ANTHROPIC_API_KEY` | optional | Enables "Draft with AI" creative variations. |
+| `OPENAI_API_KEY` | optional | Enables "Draft with AI" creative variations (already set in fillsign). `METAADZ_OPENAI_MODEL` overrides the default model (`gpt-5`). |
 | `METAADZ_STRIPE_WEBHOOK_SECRET` | optional | Fallback signing secret for the primary site; normally entered per site in the app. |
 
 3. Deploy functions: `supabase functions deploy metaadz-api metaadz-stripe-webhook metaadz-track metaadz-cron`

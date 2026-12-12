@@ -1,6 +1,5 @@
-// AI-drafted ad copy. Runs server-side only; the Anthropic key never reaches the apps.
+// AI-drafted ad copy via OpenAI. Runs server-side only; OPENAI_API_KEY never reaches the apps.
 // Output is always saved as DRAFTS and linted; nothing is published without approval.
-import Anthropic from "npm:@anthropic-ai/sdk";
 import { type BrandProfile, lintCreative, META_CTA_TYPES } from "./core/creativeLint.ts";
 import { optionalEnv } from "./env.ts";
 import { HttpError } from "./http.ts";
@@ -60,10 +59,11 @@ function systemPrompt(profile: BrandProfile): string {
   ].filter(Boolean).join("\n");
 }
 
+const DEFAULT_MODEL = "gpt-5";
+
 export async function generateCreatives(profile: BrandProfile, opts: { angle: string; count: number; notes?: string; destinationUrl: string }): Promise<Array<GeneratedCreative & { lint: ReturnType<typeof lintCreative> }>> {
-  const apiKey = optionalEnv("ANTHROPIC_API_KEY");
-  if (!apiKey) throw new HttpError(501, "ai_not_configured", "AI drafting is off. Set the ANTHROPIC_API_KEY server secret to enable it; the copy kit and manual drafts work without it.");
-  const client = new Anthropic({ apiKey });
+  const apiKey = optionalEnv("OPENAI_API_KEY");
+  if (!apiKey) throw new HttpError(501, "ai_not_configured", "AI drafting is off. Set the OPENAI_API_KEY server secret to enable it; the copy kit and manual drafts work without it.");
   const count = Math.min(Math.max(opts.count, 1), 6);
   const user = [
     `Write ${count} distinct ad variants for the angle: ${opts.angle}.`,
@@ -71,31 +71,35 @@ export async function generateCreatives(profile: BrandProfile, opts: { angle: st
     `Destination: ${opts.destinationUrl}`,
   ].filter(Boolean).join("\n");
 
-  // deno-lint-ignore no-explicit-any
-  const params: any = {
-    model: "claude-opus-5-5",
-    max_tokens: 16000,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
-    output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
-    system: systemPrompt(profile),
-    messages: [{ role: "user", content: user }],
-  };
-  let response;
+  let res: Response;
   try {
-    response = await client.beta.messages.create(params);
-  } catch (e) {
-    if (e instanceof Anthropic.RateLimitError) throw new HttpError(429, "ai_rate_limited", "The AI service is busy. Try again in a minute.");
-    if (e instanceof Anthropic.AuthenticationError) throw new HttpError(502, "ai_auth", "The AI key was rejected. Check ANTHROPIC_API_KEY.");
-    if (e instanceof Anthropic.APIError) throw new HttpError(502, "ai_error", `AI request failed (${e.status ?? "network"}).`);
-    throw e;
+    res = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: optionalEnv("METAADZ_OPENAI_MODEL") ?? DEFAULT_MODEL,
+        messages: [
+          { role: "system", content: systemPrompt(profile) },
+          { role: "user", content: user },
+        ],
+        response_format: { type: "json_schema", json_schema: { name: "ad_variants", strict: true, schema: SCHEMA } },
+      }),
+    });
+  } catch {
+    throw new HttpError(502, "ai_error", "AI request failed (network).");
   }
-  if (response.stop_reason === "refusal") throw new HttpError(422, "ai_refused", "The AI declined this request. Try different direction notes.");
   // deno-lint-ignore no-explicit-any
-  const text = (response.content as any[]).filter((b) => b.type === "text").map((b) => b.text).join("");
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 429) throw new HttpError(429, "ai_rate_limited", "The AI service is busy. Try again in a minute.");
+    if (res.status === 401 || res.status === 403) throw new HttpError(502, "ai_auth", "The AI key was rejected. Check OPENAI_API_KEY.");
+    throw new HttpError(502, "ai_error", `AI request failed (${res.status}).`);
+  }
+  const message = data?.choices?.[0]?.message;
+  if (message?.refusal) throw new HttpError(422, "ai_refused", "The AI declined this request. Try different direction notes.");
   let parsed: { variants?: GeneratedCreative[] };
   try {
-    parsed = JSON.parse(text);
+    parsed = JSON.parse(message?.content ?? "");
   } catch {
     throw new HttpError(502, "ai_bad_output", "The AI returned an unexpected format. Try again.");
   }
