@@ -6,10 +6,10 @@
 create extension if not exists pg_cron;
 create extension if not exists pg_net;
 
--- Every 30 minutes: retry CAPI deliveries, sync Insights for the last 3 days, evaluate rules.
+-- Every 15 minutes: retry CAPI deliveries, sync Insights for the last 3 days, evaluate rules.
 select cron.schedule(
   'metaadz-cron',
-  '*/30 * * * *',
+  '*/15 * * * *',
   $$
   select net.http_post(
     url := 'https://<PROJECT_REF>.supabase.co/functions/v1/metaadz-cron',

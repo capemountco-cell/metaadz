@@ -17,7 +17,7 @@ project.yml XcodeGen project for both apps
 | Data | Source of truth | Shown as |
 |---|---|---|
 | Purchases, revenue, refunds, disputes | Stripe webhooks (signature-verified, idempotent) | **Stripe** badge |
-| Spend, impressions, clicks, Meta-attributed purchases | Meta Insights API (synced every 30 min) | **Meta** badge |
+| Spend, impressions, clicks, Meta-attributed purchases | Meta Insights API (synced every 15 min) | **Meta** badge |
 | Which ad a Stripe payment came from | First-party UTMs (`utm_content={{ad.id}}`) captured by the site tracker | Attribution coverage % |
 
 - **CPA** = spend ÷ purchases. Shows "No purchases" instead of a number when purchases are 0.
