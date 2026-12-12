@@ -16,6 +16,8 @@ test("OCS break-even per sale is the smallest tier margin and matches the season
   assert.equal(marginCents(4990, OCS_UNIT_ECONOMICS), 4990 - 225 - 800);
   assert.equal(breakEvenCpaCents(OCS_UNIT_ECONOMICS), OCS_SEASON.break_even_cpa_cents);
   assert.ok(OCS_SEASON.suggested_target_cpa_cents < OCS_SEASON.break_even_cpa_cents);
+  assert.equal(marginCents(5990, OCS_UNIT_ECONOMICS), 5990 - 264 - 1500);
+  assert.ok(OCS_SEASON.no_sale_cutoff_cents <= OCS_SEASON.suggested_target_cpa_cents);
 });
 
 const pay = (amount: number, o: Partial<{ refunded_cents: number; meta_ad_id: string | null; status: string }> = {}) => ({

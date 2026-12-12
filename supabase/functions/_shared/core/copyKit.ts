@@ -219,13 +219,13 @@ export const OCS_TARGETING_POLICY: TargetingPolicy = {
   require_feeds_only: true,
 };
 
-/** Cost to make one order, per movie length ($8 to $30, owner-supplied; middle tier estimated).
+/** Cost to make one order, per movie length (owner-supplied: $8 / $15 / $30).
  *  Card fees set a little above Stripe's US rate because most other countries pay
  *  international-card fees. Edit both in the app. */
 export const OCS_UNIT_ECONOMICS: UnitEconomics = {
   tiers: [
     { price_cents: 4990, cost_cents: 800 },
-    { price_cents: 5990, cost_cents: 1900 },
+    { price_cents: 5990, cost_cents: 1500 },
     { price_cents: 6990, cost_cents: 3000 },
   ],
   default_cost_cents: 3000,
@@ -234,14 +234,16 @@ export const OCS_UNIT_ECONOMICS: UnitEconomics = {
 };
 
 /** Christmas flight. Break-even is about $36.87 per sale (the 3-minute movie leaves the least), so:
- *  aim for $25 a sale, pause any ad that spends break-even without a sale, and pause ads whose
- *  cost per sale runs past break-even. Editable in the app; not universal advice. */
+ *  aim for $25 a sale, pause any ad that spends $25 without a sale (learn cheaply), and pause ads
+ *  whose cost per sale runs past break-even once they've spent $50. Editable in the app. */
 export const OCS_SEASON = {
   season_end_date: "2026-12-25",
   // Midnight Christmas Eve on the US west coast, so orders stay open all of Dec 24 everywhere we sell.
   pause_at: "2026-12-25T08:00:00Z",
   suggested_target_cpa_cents: 2500,
   break_even_cpa_cents: 3687,
+  no_sale_cutoff_cents: 2500,
+  loser_check_min_spend_cents: 5000,
   suggested_daily_budget_cents: 5000,
   account_daily_cap_cents: 10000,
   boost: { cap_cents: 25000, from: "2026-12-18", to: "2026-12-23" },

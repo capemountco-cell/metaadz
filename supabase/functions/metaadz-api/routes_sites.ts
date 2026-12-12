@@ -33,19 +33,19 @@ export async function seedDefaultRules(db: Db, site: Site, targetCpaCents: numbe
   ]), "creating default rules");
 }
 
-/** OCS Christmas rules: judge fast, cut losers at break-even, scale only what profits and spends its budget.
+/** OCS Christmas rules: judge fast, cut ads with no sale at $25 and money-losers at break-even, scale only what profits and spends its budget.
  *  They follow the owner's automation mode (dry run / approval / auto) rather than each being held in dry run. */
 export async function seedOcsRules(db: Db, site: Site): Promise<void> {
   const base = { owner_id: site.owner_id, site_id: site.id, dry_run: false, require_approval: false, target_cpa_cents: OCS_SEASON.suggested_target_cpa_cents };
   const be = OCS_SEASON.break_even_cpa_cents;
   must(await db.from("metaadz_automation_rules").insert([
     {
-      ...base, name: "Pause ads that spend break-even with no sale", kind: "pause_no_purchases", scope_level: "ad", cooldown_hours: 24,
-      conditions: { min_days: 0, min_spend_cents: be, min_spend_multiple_of_target_cpa: 0, min_attribution_coverage: 0.5 },
+      ...base, name: "Pause ads that spend $25 with no sale", kind: "pause_no_purchases", scope_level: "ad", cooldown_hours: 24,
+      conditions: { min_days: 0, min_spend_cents: OCS_SEASON.no_sale_cutoff_cents, min_spend_multiple_of_target_cpa: 0, min_attribution_coverage: 0.5 },
     },
     {
       ...base, name: "Pause ads losing money per sale", kind: "pause_high_cpa", scope_level: "ad", cooldown_hours: 24,
-      conditions: { min_days: 0, min_spend_cents: be * 2, cpa_multiple: Math.round((be / OCS_SEASON.suggested_target_cpa_cents) * 100) / 100 },
+      conditions: { min_days: 0, min_spend_cents: OCS_SEASON.loser_check_min_spend_cents, cpa_multiple: Math.round((be / OCS_SEASON.suggested_target_cpa_cents) * 100) / 100 },
     },
     {
       ...base, name: "Double down on profitable ad sets", kind: "scale_winner", scope_level: "adset", cooldown_hours: 22,
