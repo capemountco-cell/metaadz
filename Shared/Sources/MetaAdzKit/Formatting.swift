@@ -78,6 +78,24 @@ public enum Fmt {
 
     public static func isoDay(_ d: Date) -> String { dayFormatter.string(from: d) }
 
+    /// YYYY-MM-DD of `now` shifted by `offsetDays` in the given IANA timezone (e.g. the site's), so
+    /// "today" and "yesterday" match how the server buckets hours.
+    public static func localDay(offsetDays: Int = 0, timeZone: String, now: Date = Date()) -> String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: timeZone) ?? .current
+        let shifted = cal.date(byAdding: .day, value: offsetDays, to: now) ?? now
+        let c = cal.dateComponents([.year, .month, .day], from: shifted)
+        return String(format: "%04d-%02d-%02d", c.year ?? 1970, c.month ?? 1, c.day ?? 1)
+    }
+
+    /// "9 PM" style label for an hour of the day (0-23).
+    public static func hourLabel(_ hour: Int) -> String {
+        let h = ((hour % 24) + 24) % 24
+        if h == 0 { return "12 AM" }
+        if h == 12 { return "12 PM" }
+        return h < 12 ? "\(h) AM" : "\(h - 12) PM"
+    }
+
     public static let dayFormatter: DateFormatter = {
         let f = DateFormatter()
         f.calendar = Calendar(identifier: .gregorian)

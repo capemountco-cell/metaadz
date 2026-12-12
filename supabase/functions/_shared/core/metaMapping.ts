@@ -154,3 +154,66 @@ export function chunkDateRange(since: string, until: string, maxDays = 30): Arra
   }
   return out;
 }
+
+// ---- Hourly insights ------------------------------------------------------------------------
+
+/** Meta breakdown that splits a day into 24 hourly buckets in the AD ACCOUNT's timezone. */
+export const HOURLY_BREAKDOWN = "hourly_stats_aggregated_by_advertiser_time_zone";
+
+/** Fields requested with the hourly breakdown (reach/frequency are not available per hour). */
+export const HOURLY_INSIGHTS_FIELDS = [
+  "date_start",
+  "account_currency",
+  "campaign_id",
+  "adset_id",
+  "ad_id",
+  "spend",
+  "impressions",
+  "clicks",
+  "inline_link_clicks",
+  "actions",
+].join(",");
+
+/** Parses Meta's hourly bucket label, e.g. "13:00:00 - 13:59:59" -> 13. Returns null if malformed. */
+export function parseHourBucket(value: unknown): number | null {
+  if (typeof value !== "string") return null;
+  const m = /^\s*(\d{1,2}):00(?::00)?\s*-\s*(\d{1,2}):59(?::59)?\s*$/.exec(value);
+  if (!m) return null;
+  const start = Number(m[1]);
+  const end = Number(m[2]);
+  if (!Number.isInteger(start) || start < 0 || start > 23 || end !== start) return null;
+  return start;
+}
+
+export interface HourlyInsightsRowNormalized {
+  date: string;
+  hour: number;
+  campaign_id: string | null;
+  adset_id: string | null;
+  ad_id: string;
+  spend_cents: number;
+  impressions: number;
+  clicks: number;
+  link_clicks: number;
+  meta_purchases: number;
+}
+
+/** Normalizes one row of an hourly-breakdown Insights response. Null when the hour can't be read. */
+// deno-lint-ignore no-explicit-any
+export function normalizeHourlyInsightsRow(row: any, accountCurrency = "usd"): HourlyInsightsRowNormalized | null {
+  const hour = parseHourBucket(row?.[HOURLY_BREAKDOWN]);
+  if (hour === null || !row?.ad_id || !row?.date_start) return null;
+  const n = normalizeInsightsRow(row, accountCurrency);
+  return {
+    date: n.date,
+    hour,
+    campaign_id: n.campaign_id,
+    adset_id: n.adset_id,
+    ad_id: n.ad_id,
+    spend_cents: n.spend_cents,
+    impressions: n.impressions,
+    clicks: n.clicks,
+    link_clicks: n.link_clicks,
+    meta_purchases: n.meta_purchases,
+  };
+}

@@ -111,6 +111,16 @@ public extension APIClient {
         try await get("objects/\(metaId)", query: ["site_id": siteId, "from": from, "to": to, "breakdowns": breakdowns ? "1" : nil])
     }
 
+    /// 24 hourly buckets for `date` (YYYY-MM-DD in the site timezone; nil = today), optionally for one object.
+    func hourly(siteId: String, date: String?, level: String? = nil, metaId: String? = nil) async throws -> HourlyResponse {
+        try await get("reporting/hourly", query: ["site_id": siteId, "date": date, "level": level, "meta_id": metaId])
+    }
+
+    /// Sales since `since` (ISO; nil = start of today in the site timezone), newest first, max 100.
+    func liveSales(siteId: String, since: String? = nil) async throws -> LiveSalesResponse {
+        try await get("sales/live", query: ["site_id": siteId, "since": since])
+    }
+
     func setStatus(siteId: String, metaId: String, status: String, confirm: Bool) async throws -> JSONValue {
         try await send("POST", "objects/\(metaId)/status", body: ["site_id": siteId, "status": status, "confirm": confirm])
     }

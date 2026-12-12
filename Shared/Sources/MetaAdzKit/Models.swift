@@ -557,3 +557,60 @@ public struct CopyKitResponse: Codable, Sendable {
     public var brandProfile: JSONValue
     public var videoHooks: [String]
 }
+
+// MARK: - Hourly view
+
+public struct HourlyPoint: Codable, Hashable, Identifiable, Sendable {
+    public var id: Int { hour }
+    public var hour: Int
+    public var spendCents: Int
+    public var impressions: Int
+    public var clicks: Int
+    public var stripePurchases: Int
+    public var stripeRevenueCents: Int
+}
+
+public struct HourlyTotals: Codable, Hashable, Sendable {
+    public var spendCents: Int
+    public var impressions: Int
+    public var clicks: Int
+    public var stripePurchases: Int
+    public var stripeRevenueCents: Int
+}
+
+public struct HourlyResponse: Codable, Sendable {
+    public var date: String
+    public var timezone: String
+    public var currency: String
+    public var hours: [HourlyPoint]
+    public var totals: HourlyTotals
+    public var insightsFetchedAt: String?
+}
+
+// MARK: - Live sales
+
+/// One Stripe sale in the live feed. The server never sends personal data (no email, no customer id).
+public struct LiveSale: Codable, Hashable, Identifiable, Sendable {
+    public var id: String
+    public var paidAt: String
+    public var amountCents: Int
+    public var currency: String
+    public var kind: String
+    public var status: String
+    public var adName: String?
+    public var campaignName: String?
+    public var attributed: Bool
+}
+
+public struct LiveSalesTotals: Codable, Hashable, Sendable {
+    public var count: Int
+    public var revenueCents: Int
+}
+
+public struct LiveSalesResponse: Codable, Sendable {
+    public var since: String
+    public var timezone: String
+    public var currency: String
+    public var totals: LiveSalesTotals
+    public var sales: [LiveSale]
+}

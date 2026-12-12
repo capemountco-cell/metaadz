@@ -195,6 +195,12 @@ public struct ObjectDetailScreen: View {
                 KeyValueRow("Delivering since", d.metrics.firstDeliveryDate.map { Fmt.day($0) } ?? "–")
             } header: { Text("\(Fmt.day(d.from)) – \(Fmt.day(d.to))") }
 
+            Section {
+                HourlyCard(siteId: site.id, timezone: site.timezone, level: d.object.level, metaId: d.object.metaId, embedded: true)
+            } footer: {
+                Text("Spend for this \(d.object.level == "adset" ? "ad set" : d.object.level) by hour; dots mark hours with Stripe orders joined to it via UTM ad IDs.")
+            }
+
             Section("By day") {
                 if d.daily.isEmpty { Text("No delivery in this range.").foregroundStyle(.secondary) }
                 ForEach(d.daily) { day in

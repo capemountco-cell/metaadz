@@ -1,5 +1,6 @@
 // Insights + ad object sync from the Meta Marketing API into Postgres.
-import { chunkDateRange, INSIGHTS_FIELDS, normalizeInsightsRow } from "./core/metaMapping.ts";
+import { localDate } from "./core/hourly.ts";
+import { chunkDateRange, HOURLY_BREAKDOWN, HOURLY_INSIGHTS_FIELDS, INSIGHTS_FIELDS, normalizeHourlyInsightsRow, normalizeInsightsRow } from "./core/metaMapping.ts";
 import { type Db, must, raiseAlert, type Site } from "./db.ts";
 import { MetaApiError, metaGet, metaGetAll, metaPost } from "./meta.ts";
 import { assetFor, getSecret } from "./secrets.ts";
@@ -65,7 +66,33 @@ async function fetchInsightsAsync(token: string, act: string, since: string, unt
   throw new Error("Insights report did not finish in time; it will be retried on the next sync.");
 }
 
-export async function syncInsights(db: Db, site: Site, opts: { since?: string; until?: string } = {}): Promise<{ rows: number; status: string; detail?: string }> {
+/** Hourly spend for yesterday + today (in the site timezone, which we assume matches the ad account's;
+ *  see core/hourly.ts). Upserts into metaadz_insights_hourly and returns the number of rows written. */
+async function syncHourlyInsights(db: Db, site: Site, creds: { token: string; adAccountId: string }): Promise<number> {
+  const now = new Date();
+  const since = localDate(now, site.timezone, -1);
+  const until = localDate(now, site.timezone, 0);
+  const raw = await metaGetAll<unknown>(`${creds.adAccountId}/insights`, creds.token, {
+    level: "ad",
+    time_increment: 1,
+    breakdowns: HOURLY_BREAKDOWN,
+    fields: HOURLY_INSIGHTS_FIELDS,
+    time_range: { since, until },
+    use_unified_attribution_setting: true,
+    limit: 500,
+  });
+  const fetchedAt = new Date().toISOString();
+  const records = raw
+    .map((r) => normalizeHourlyInsightsRow(r, site.currency))
+    .filter((n): n is NonNullable<typeof n> => n !== null)
+    .map((n) => ({ ...n, owner_id: site.owner_id, site_id: site.id, ad_account_id: creds.adAccountId, fetched_at: fetchedAt }));
+  for (let i = 0; i < records.length; i += 500) {
+    must(await db.from("metaadz_insights_hourly").upsert(records.slice(i, i + 500), { onConflict: "ad_account_id,ad_id,date,hour" }), "saving hourly insights");
+  }
+  return records.length;
+}
+
+export async function syncInsights(db: Db, site: Site, opts: { since?: string; until?: string } = {}): Promise<{ rows: number; status: string; detail?: string; hourly_rows?: number }> {
   const creds = await metaCreds(db, site.id);
   if (!creds) return { rows: 0, status: "skipped", detail: "Meta not connected" };
   const runId = await startRun(db, site, "insights");
@@ -89,9 +116,18 @@ export async function syncInsights(db: Db, site: Site, opts: { since?: string; u
       }
       rows += records.length;
     }
-    await finishRun(db, runId, "ok", rows);
+    // Hourly view is best-effort: a failure here is recorded on the run but never fails the daily sync.
+    let hourlyRows = 0;
+    let hourlyDetail: string | undefined;
+    try {
+      hourlyRows = await syncHourlyInsights(db, site, creds);
+    } catch (e) {
+      hourlyDetail = `Hourly insights failed: ${e instanceof Error ? e.message : String(e)}`.slice(0, 500);
+      console.error("hourly insights sync failed", site.id, hourlyDetail);
+    }
+    await finishRun(db, runId, "ok", rows, hourlyDetail);
     await db.from("metaadz_connected_assets").update({ last_verified_at: new Date().toISOString(), status: "connected", status_detail: null }).eq("id", creds.assetId);
-    return { rows, status: "ok" };
+    return { rows, status: "ok", hourly_rows: hourlyRows, ...(hourlyDetail ? { detail: hourlyDetail } : {}) };
   } catch (e) {
     const detail = await handleMetaFailure(db, site, creds.assetId, e);
     await finishRun(db, runId, rows > 0 ? "partial" : "error", rows, detail);

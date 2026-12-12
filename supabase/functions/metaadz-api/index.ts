@@ -7,6 +7,7 @@ import { type Ctx, Router, settingsLoader, siteLoader } from "./router.ts";
 import { registerAutomationRoutes } from "./routes_automation.ts";
 import { registerConnectionRoutes } from "./routes_connections.ts";
 import { registerCreativeRoutes } from "./routes_creatives.ts";
+import { registerLiveRoutes } from "./routes_live.ts";
 import { registerReportingRoutes } from "./routes_reporting.ts";
 import { registerSiteRoutes } from "./routes_sites.ts";
 
@@ -14,6 +15,7 @@ const router = new Router();
 registerSiteRoutes(router);
 registerConnectionRoutes(router);
 registerReportingRoutes(router);
+registerLiveRoutes(router);
 registerCreativeRoutes(router);
 registerAutomationRoutes(router);
 router.add("GET", "/health", async () => ({ ok: true }), { public: true });

@@ -1,4 +1,5 @@
 // Loads rows for a site + date range and runs the pure metrics functions.
+import { buildHourlyBuckets, type HourlyInsightRow, type HourlyPaymentRow, type ObjectFilter } from "./core/hourly.ts";
 import { dailySeries, type InsightRow, type PaymentRow, rollupByObject, summarize } from "./core/metrics.ts";
 import { type Db, must, type Site } from "./db.ts";
 
@@ -47,4 +48,28 @@ export async function objectRollup(db: Db, site: Site, from: string, to: string)
   const rows = await loadReportingRows(db, site, from, to);
   const parents = await adParentsMap(db, site.id);
   return rollupByObject({ from, to, currency: site.currency, definition: site.conversion_definition, insights: rows.insights, payments: rows.payments, adParents: parents });
+}
+
+/** 24 hourly buckets for one local date (site timezone), optionally for one campaign / ad set / ad. */
+export async function buildHourly(db: Db, site: Site, date: string, filter: ObjectFilter | null) {
+  const insights = must(
+    await db.from("metaadz_insights_hourly").select("date, hour, campaign_id, adset_id, ad_id, spend_cents, impressions, clicks, fetched_at")
+      .eq("site_id", site.id).eq("date", date).limit(50000),
+    "loading hourly insights",
+  ) as Array<HourlyInsightRow & { fetched_at: string }>;
+  // Any timezone is within +/-14h of UTC, so [date-1 00:00Z, date+2 00:00Z) covers the whole local day.
+  const day = 86_400_000;
+  const base = Date.parse(`${date}T00:00:00Z`);
+  const payments = must(
+    await db.from("metaadz_payments").select("kind, amount_cents, currency, paid_at, status, meta_ad_id, meta_campaign_id")
+      .eq("site_id", site.id).gte("paid_at", new Date(base - day).toISOString()).lt("paid_at", new Date(base + 2 * day).toISOString()).limit(50000),
+    "loading payments",
+  ) as HourlyPaymentRow[];
+  const adParents = filter && filter.level !== "ad" ? await adParentsMap(db, site.id) : undefined;
+  const { hours, totals } = buildHourlyBuckets({
+    date, timeZone: site.timezone, currency: site.currency, definition: site.conversion_definition, insights, payments, filter, adParents,
+  });
+  let fetchedAt: string | null = null;
+  for (const r of insights) if (!fetchedAt || r.fetched_at > fetchedAt) fetchedAt = r.fetched_at;
+  return { date, timezone: site.timezone, currency: site.currency, filter, hours, totals, insights_fetched_at: fetchedAt };
 }

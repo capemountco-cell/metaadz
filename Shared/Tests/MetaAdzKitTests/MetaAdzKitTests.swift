@@ -81,4 +81,33 @@ final class DecodingTests: XCTestCase {
         XCTAssertTrue(APIError.from(status: 401, data: Data()).isAuth)
         if case .confirmationRequired = APIError.from(status: 428, data: body) {} else { XCTFail("428 should map to confirmationRequired") }
     }
+
+    func testLocalDayUsesSiteTimezone() {
+        let instant = Fmt.date("2026-12-13T03:30:00Z")!
+        XCTAssertEqual(Fmt.localDay(timeZone: "America/New_York", now: instant), "2026-12-12")
+        XCTAssertEqual(Fmt.localDay(offsetDays: -1, timeZone: "America/New_York", now: instant), "2026-12-11")
+        XCTAssertEqual(Fmt.localDay(timeZone: "UTC", now: instant), "2026-12-13")
+        XCTAssertEqual(Fmt.hourLabel(0), "12 AM")
+        XCTAssertEqual(Fmt.hourLabel(13), "1 PM")
+    }
+
+    func testHourlyAndLiveSalesDecode() throws {
+        let hourly = """
+        {"date":"2026-12-12","timezone":"America/New_York","currency":"usd","filter":null,
+         "hours":[{"hour":9,"spend_cents":700,"impressions":150,"clicks":4,"stripe_purchases":1,"stripe_revenue_cents":5990}],
+         "totals":{"spend_cents":700,"impressions":150,"clicks":4,"stripe_purchases":1,"stripe_revenue_cents":5990},"insights_fetched_at":null}
+        """.data(using: .utf8)!
+        let h = try APIClient.decoder.decode(HourlyResponse.self, from: hourly)
+        XCTAssertEqual(h.hours.first?.stripeRevenueCents, 5990)
+        XCTAssertEqual(h.totals.spendCents, 700)
+
+        let live = """
+        {"since":"2026-12-12T05:00:00.000Z","timezone":"America/New_York","currency":"usd","totals":{"count":1,"revenue_cents":5990},
+         "sales":[{"id":"p1","paid_at":"2026-12-12T15:00:00+00:00","amount_cents":5990,"currency":"usd","kind":"one_time","status":"paid","ad_name":null,"campaign_name":null,"attributed":false}]}
+        """.data(using: .utf8)!
+        let l = try APIClient.decoder.decode(LiveSalesResponse.self, from: live)
+        XCTAssertEqual(l.sales.first?.amountCents, 5990)
+        XCTAssertNil(l.sales.first?.adName)
+        XCTAssertEqual(l.totals.revenueCents, 5990)
+    }
 }

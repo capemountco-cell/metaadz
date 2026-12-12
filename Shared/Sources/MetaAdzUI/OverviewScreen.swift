@@ -13,6 +13,8 @@ public struct OverviewScreen: View {
         RequireSite { site in
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    LiveSalesCard(site: site)
+                    HourlyCard(siteId: site.id, timezone: site.timezone)
                     RangePicker()
                     AsyncContent(state, retry: { await load(site) }) { d in
                         DashboardBody(d: d)
