@@ -511,7 +511,7 @@ public struct CreateSiteResponse: Codable, Sendable {
     public var seededCreatives: Int
 }
 
-public struct URLResponse: Codable, Sendable {
+public struct RedirectURLResponse: Codable, Sendable {
     public var url: String
 }
 

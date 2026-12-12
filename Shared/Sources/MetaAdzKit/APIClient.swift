@@ -221,7 +221,7 @@ public extension APIClient {
     }
 
     func metaLoginURL(siteId: String) async throws -> URL {
-        let r: URLResponse = try await get("connections/meta/start", query: ["site_id": siteId])
+        let r: RedirectURLResponse = try await get("connections/meta/start", query: ["site_id": siteId])
         guard let u = URL(string: r.url) else { throw APIError.decoding("login url") }
         return u
     }
