@@ -3,7 +3,7 @@
  * Install on every page of the site, after the Meta Pixel snippet:
  *   <script async src="/metaadz-tracker.js"
  *           data-site-key="pk_site_..."
- *           data-endpoint="https://<project-ref>.supabase.co/functions/v1/track"
+ *           data-endpoint="https://<project-ref>.supabase.co/functions/v1/metaadz-track"
  *           data-consent="unknown"></script>
  *
  * What it does

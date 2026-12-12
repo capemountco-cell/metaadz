@@ -19,7 +19,7 @@ interface QueuedEvent {
 }
 
 export async function sendMetaEvents(db: Db, opts: { siteId?: string; eventIds?: string[]; limit?: number } = {}): Promise<{ sent: number; failed: number; skipped: number }> {
-  let q = db.from("meta_events").select("*")
+  let q = db.from("metaadz_meta_events").select("*")
     .in("status", ["queued", "failed"])
     .lt("attempts", MAX_CAPI_ATTEMPTS)
     .lte("next_attempt_at", new Date().toISOString())
@@ -41,24 +41,24 @@ export async function sendMetaEvents(db: Db, opts: { siteId?: string; eventIds?:
     }
     if (!creds) {
       // Not connected yet: leave queued and look again in an hour.
-      await db.from("meta_events").update({ error: "Meta Pixel/dataset not connected", next_attempt_at: new Date(Date.now() + 3_600_000).toISOString() }).eq("id", ev.id);
+      await db.from("metaadz_meta_events").update({ error: "Meta Pixel/dataset not connected", next_attempt_at: new Date(Date.now() + 3_600_000).toISOString() }).eq("id", ev.id);
       skipped++;
       continue;
     }
     const eventTime = new Date(ev.event_time);
     if (isTooOldForCapi(eventTime)) {
-      await db.from("meta_events").update({ status: "skipped", error: "Event older than Meta's 7-day limit" }).eq("id", ev.id);
+      await db.from("metaadz_meta_events").update({ status: "skipped", error: "Event older than Meta's 7-day limit" }).eq("id", ev.id);
       skipped++;
       continue;
     }
 
     // deno-lint-ignore no-explicit-any
     const payment: any = ev.payment_id
-      ? must(await db.from("payments").select("user_id, customer_email_sha256, event_source_url, stripe_checkout_session_id, stripe_invoice_id, attribution_id").eq("id", ev.payment_id).maybeSingle(), "loading payment")
+      ? must(await db.from("metaadz_payments").select("user_id, customer_email_sha256, event_source_url, stripe_checkout_session_id, stripe_invoice_id, attribution_id").eq("id", ev.payment_id).maybeSingle(), "loading payment")
       : null;
     // deno-lint-ignore no-explicit-any
     const attr: any = payment?.attribution_id
-      ? must(await db.from("visitor_attribution").select("fbp, fbc, client_user_agent, client_ip_address, consent_state, landing_url").eq("id", payment.attribution_id).maybeSingle(), "loading attribution")
+      ? must(await db.from("metaadz_visitor_attribution").select("fbp, fbc, client_user_agent, client_ip_address, consent_state, landing_url").eq("id", payment.attribution_id).maybeSingle(), "loading attribution")
       : null;
 
     const event = await buildCapiEvent({
@@ -88,12 +88,12 @@ export async function sendMetaEvents(db: Db, opts: { siteId?: string; eventIds?:
       });
       const body = await res.json().catch(() => ({}));
       if (res.ok) {
-        await db.from("meta_events").update({ status: "sent", attempts, request_payload: payload, response: body, error: null, sent_at: new Date().toISOString() }).eq("id", ev.id);
+        await db.from("metaadz_meta_events").update({ status: "sent", attempts, request_payload: payload, response: body, error: null, sent_at: new Date().toISOString() }).eq("id", ev.id);
         sent++;
       } else {
         const transient = isTransientMetaError(res.status, body);
         const giveUp = !transient || attempts >= MAX_CAPI_ATTEMPTS;
-        await db.from("meta_events").update({
+        await db.from("metaadz_meta_events").update({
           status: "failed",
           attempts: giveUp ? MAX_CAPI_ATTEMPTS : attempts,
           request_payload: payload,
@@ -114,7 +114,7 @@ export async function sendMetaEvents(db: Db, opts: { siteId?: string; eventIds?:
         }
       }
     } catch (e) {
-      await db.from("meta_events").update({
+      await db.from("metaadz_meta_events").update({
         status: "failed", attempts, request_payload: payload, error: e instanceof Error ? e.message : "network error",
         next_attempt_at: new Date(Date.now() + nextAttemptDelayMs(attempts)).toISOString(),
       }).eq("id", ev.id);

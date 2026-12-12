@@ -33,23 +33,26 @@ Starter policy (seeded for ourchristmasstory.org): pause an ad after ≥ 3 days 
 
 ## Backend setup (Supabase)
 
-1. Create a Supabase project (separate from any Lovable database).
-2. Apply the schema: `supabase link --project-ref <ref>` then `supabase db push` (or run `supabase/migrations/*.sql` in the SQL editor).
-3. Set Edge Function secrets — in the Supabase dashboard (**Edge Functions → Secrets**) or `supabase secrets set NAME=value`. Never put these in the apps or in git:
+MetaAdz can share a Supabase project with other apps: every table, function, Edge Function, Vault entry and
+secret is prefixed `metaadz`, so nothing collides (it currently lives in the `fillsign` project).
+
+1. Apply `supabase/migrations/*.sql` (`supabase db push`, or the SQL editor). Migration `…000002` generates the
+   token-encryption key and cron secret **inside Vault**; no one ever types or sees them.
+2. Set Edge Function secrets in the Supabase dashboard (**Edge Functions → Secrets**). Never put these in the apps or git:
 
 | Secret | Required | Purpose |
 |---|---|---|
-| `TOKEN_ENCRYPTION_KEY` | yes | 32 random bytes, base64 (`openssl rand -base64 32`). Encrypts stored Stripe/Meta tokens (AES-256-GCM). |
-| `META_APP_ID`, `META_APP_SECRET` | yes | Your Meta app (Marketing API + Facebook Login for Business). |
-| `CRON_SECRET` | yes | Random string; the scheduler sends it to the `cron` function. |
-| `META_LOGIN_CONFIG_ID` | optional | Facebook Login for Business configuration id. |
-| `META_REDIRECT_URI` | optional | Override for the OAuth callback (default `…/functions/v1/api/connections/meta/callback`; add it to the Meta app's valid redirect URIs). |
-| `META_GRAPH_VERSION` | optional | Defaults to `v24.0`. |
+| `METAADZ_META_APP_ID`, `METAADZ_META_APP_SECRET` | yes | Your Meta app (Marketing API + Facebook Login for Business). |
+| `METAADZ_ALLOWED_EMAILS` | recommended | Comma-separated accounts allowed to use MetaAdz (the project's login is shared with other apps). |
+| `METAADZ_META_LOGIN_CONFIG_ID` | optional | Facebook Login for Business configuration id. |
+| `METAADZ_META_REDIRECT_URI` | optional | OAuth callback override (default `…/functions/v1/metaadz-api/connections/meta/callback`; add it to the Meta app's valid redirect URIs). |
+| `METAADZ_META_GRAPH_VERSION` | optional | Defaults to `v24.0`. |
 | `ANTHROPIC_API_KEY` | optional | Enables "Draft with AI" creative variations. |
-| `STRIPE_WEBHOOK_SECRET` | optional | Fallback signing secret; normally entered per site in the app. |
+| `METAADZ_STRIPE_WEBHOOK_SECRET` | optional | Fallback signing secret for the primary site; normally entered per site in the app. |
 
-4. Deploy functions: `supabase functions deploy api stripe-webhook track cron` (`supabase/config.toml` disables JWT verification only for the public webhook/beacon/callback endpoints, which do their own verification).
-5. Schedule sync + automation: edit and run `supabase/setup/cron.sql` (stores `CRON_SECRET` in Vault and schedules the `cron` function every 30 minutes plus a nightly cleanup).
+3. Deploy functions: `supabase functions deploy metaadz-api metaadz-stripe-webhook metaadz-track metaadz-cron`
+   (`supabase/config.toml` turns off gateway JWT checks for these because each verifies its callers itself).
+4. Schedule sync + automation: replace `<PROJECT_REF>` in `supabase/setup/cron.sql` and run it.
 
 ## Connect a site (in the app)
 

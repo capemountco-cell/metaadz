@@ -26,9 +26,9 @@ const META_SCOPES = ["ads_management", "ads_read", "business_management", "pages
 async function upsertAsset(db: Db, site: Site, provider: "stripe" | "meta", fields: AnyObj): Promise<AnyObj> {
   const existing = await assetFor(db, site.id, provider);
   if (existing) {
-    return must(await db.from("connected_assets").update(fields).eq("id", existing.id).select("*").single(), "updating connection");
+    return must(await db.from("metaadz_connected_assets").update(fields).eq("id", existing.id).select("*").single(), "updating connection");
   }
-  return must(await db.from("connected_assets").insert({ owner_id: site.owner_id, site_id: site.id, provider, ...fields }).select("*").single(), "saving connection");
+  return must(await db.from("metaadz_connected_assets").insert({ owner_id: site.owner_id, site_id: site.id, provider, ...fields }).select("*").single(), "saving connection");
 }
 
 async function stripeGet(path: string, key: string): Promise<{ ok: boolean; status: number; body: AnyObj }> {
@@ -47,11 +47,11 @@ async function verifyStripeKey(key: string): Promise<{ accountId: string | null;
 }
 
 function webhookUrl(site: Site): string {
-  return `${functionsBaseUrl()}/stripe-webhook?site=${site.id}`;
+  return `${functionsBaseUrl()}/metaadz-stripe-webhook?site=${site.id}`;
 }
 
 function metaRedirectUri(): string {
-  return optionalEnv("META_REDIRECT_URI") ?? `${functionsBaseUrl()}/api/connections/meta/callback`;
+  return optionalEnv("METAADZ_META_REDIRECT_URI") ?? `${functionsBaseUrl()}/metaadz-api/connections/meta/callback`;
 }
 
 function htmlPage(title: string, message: string, deepLink?: string): Response {
@@ -66,12 +66,12 @@ main{background:#fff;border-radius:14px;padding:32px;max-width:420px;box-shadow:
 export function registerConnectionRoutes(r: Router): void {
   r.add("GET", "/connections", async (c) => {
     const site = await c.site();
-    const rows = must(await c.db.from("connected_assets").select("id, site_id, provider, business_id, ad_account_id, pixel_id, page_id, instagram_actor_id, stripe_account_id, display_name, scopes, status, status_detail, token_expires_at, connected_at, last_verified_at").eq("site_id", site.id), "loading connections") as AnyObj[];
-    const lastWebhook = must(await c.db.from("stripe_events").select("type, received_at, status, error").eq("site_id", site.id).order("received_at", { ascending: false }).limit(1).maybeSingle(), "loading webhook status");
+    const rows = must(await c.db.from("metaadz_connected_assets").select("id, site_id, provider, business_id, ad_account_id, pixel_id, page_id, instagram_actor_id, stripe_account_id, display_name, scopes, status, status_detail, token_expires_at, connected_at, last_verified_at").eq("site_id", site.id), "loading connections") as AnyObj[];
+    const lastWebhook = must(await c.db.from("metaadz_stripe_events").select("type, received_at, status, error").eq("site_id", site.id).order("received_at", { ascending: false }).limit(1).maybeSingle(), "loading webhook status");
     return {
       connections: rows,
       stripe_webhook: { url: webhookUrl(site), events: STRIPE_WEBHOOK_EVENTS, last_event: lastWebhook },
-      tracker: { site_key: site.public_key, endpoint: `${functionsBaseUrl()}/track` },
+      tracker: { site_key: site.public_key, endpoint: `${functionsBaseUrl()}/metaadz-track` },
       graph_api_version: graphVersion(),
     };
   });
@@ -100,8 +100,8 @@ export function registerConnectionRoutes(r: Router): void {
     if (!asset) throw new HttpError(404, "not_connected", "Stripe isn't connected for this site.");
     const key = await getSecret(c.db, asset.id, "stripe_secret_key");
     const keyCheck = key ? await verifyStripeKey(key).then(() => "ok", (e) => (e instanceof Error ? e.message : "failed")) : "no key stored (webhook-only)";
-    const recent = must(await c.db.from("stripe_events").select("type, status, error, received_at").eq("site_id", site.id).order("received_at", { ascending: false }).limit(10), "loading events");
-    await c.db.from("connected_assets").update({ last_verified_at: new Date().toISOString() }).eq("id", asset.id);
+    const recent = must(await c.db.from("metaadz_stripe_events").select("type, status, error, received_at").eq("site_id", site.id).order("received_at", { ascending: false }).limit(10), "loading events");
+    await c.db.from("metaadz_connected_assets").update({ last_verified_at: new Date().toISOString() }).eq("id", asset.id);
     return { key_check: keyCheck, webhook_url: webhookUrl(site), recent_events: recent };
   });
 
@@ -109,13 +109,13 @@ export function registerConnectionRoutes(r: Router): void {
   r.add("GET", "/connections/meta/start", async (c) => {
     const site = await c.site();
     const state = randomToken(24);
-    must(await c.db.from("oauth_states").insert({ state, owner_id: c.userId, site_id: site.id }), "saving login state");
+    must(await c.db.from("metaadz_oauth_states").insert({ state, owner_id: c.userId, site_id: site.id }), "saving login state");
     const u = new URL(`https://www.facebook.com/${graphVersion()}/dialog/oauth`);
-    u.searchParams.set("client_id", env("META_APP_ID"));
+    u.searchParams.set("client_id", env("METAADZ_META_APP_ID"));
     u.searchParams.set("redirect_uri", metaRedirectUri());
     u.searchParams.set("state", state);
     u.searchParams.set("response_type", "code");
-    const configId = optionalEnv("META_LOGIN_CONFIG_ID");
+    const configId = optionalEnv("METAADZ_META_LOGIN_CONFIG_ID");
     if (configId) u.searchParams.set("config_id", configId);
     else u.searchParams.set("scope", META_SCOPES.join(","));
     return { url: u.toString() };
@@ -126,16 +126,16 @@ export function registerConnectionRoutes(r: Router): void {
     const code = c.url.searchParams.get("code");
     const state = c.url.searchParams.get("state");
     if (!state) return htmlPage("Meta connection failed", "Missing state. Start again from the app.");
-    const st = must(await c.db.from("oauth_states").delete().eq("state", state).select("*").maybeSingle(), "loading login state") as AnyObj | null;
+    const st = must(await c.db.from("metaadz_oauth_states").delete().eq("state", state).select("*").maybeSingle(), "loading login state") as AnyObj | null;
     if (!st || Date.parse(st.expires_at) < Date.now()) return htmlPage("Meta connection expired", "That link expired. Start again from the app.");
     if (!code) return htmlPage("Meta connection cancelled", c.url.searchParams.get("error_description") ?? "No permissions were granted.", `metaadz://meta-connected?status=cancelled`);
-    const site = must(await c.db.from("sites").select("*").eq("id", st.site_id).eq("owner_id", st.owner_id).single(), "loading site") as Site;
+    const site = must(await c.db.from("metaadz_sites").select("*").eq("id", st.site_id).eq("owner_id", st.owner_id).single(), "loading site") as Site;
     try {
       const short = await metaGet<AnyObj>("oauth/access_token", "", {
-        client_id: env("META_APP_ID"), client_secret: env("META_APP_SECRET"), redirect_uri: metaRedirectUri(), code,
+        client_id: env("METAADZ_META_APP_ID"), client_secret: env("METAADZ_META_APP_SECRET"), redirect_uri: metaRedirectUri(), code,
       });
       const long = await metaGet<AnyObj>("oauth/access_token", "", {
-        grant_type: "fb_exchange_token", client_id: env("META_APP_ID"), client_secret: env("META_APP_SECRET"), fb_exchange_token: short.access_token,
+        grant_type: "fb_exchange_token", client_id: env("METAADZ_META_APP_ID"), client_secret: env("METAADZ_META_APP_SECRET"), fb_exchange_token: short.access_token,
       });
       const token = long.access_token ?? short.access_token;
       const perms = await metaGet<AnyObj>("me/permissions", token);
@@ -215,12 +215,12 @@ export function registerConnectionRoutes(r: Router): void {
       const acct = await metaGet<AnyObj>(act, token, { fields: "id,name,currency,business{id}" });
       if (pixel) await metaGet(pixel, token, { fields: "id,name" });
       if (page) await metaGet(page, token, { fields: "id,name" });
-      const updated = must(await c.db.from("connected_assets").update({
+      const updated = must(await c.db.from("metaadz_connected_assets").update({
         ad_account_id: act, pixel_id: pixel, page_id: page, instagram_actor_id: ig, business_id: acct.business?.id ?? null,
         display_name: acct.name ?? asset.display_name, status: "connected", status_detail: null, last_verified_at: new Date().toISOString(),
       }).eq("id", asset.id).select("id, ad_account_id, pixel_id, page_id, instagram_actor_id, display_name, status").single(), "saving selection");
       if (acct.currency && acct.currency !== site.currency) {
-        await c.db.from("sites").update({ currency: acct.currency }).eq("id", site.id);
+        await c.db.from("metaadz_sites").update({ currency: acct.currency }).eq("id", site.id);
       }
       await audit(c.db, { owner_id: c.userId, site_id: site.id, actor: c.actor, route: "POST /connections/meta/select", action: "select_meta_assets", detail: { act, pixel, page, ig } });
       return updated;
@@ -230,14 +230,14 @@ export function registerConnectionRoutes(r: Router): void {
   });
 
   r.add("DELETE", "/connections/:id", async (c) => {
-    const asset = must(await c.db.from("connected_assets").select("*").eq("id", c.params.id).eq("owner_id", c.userId).maybeSingle(), "loading connection") as AnyObj | null;
+    const asset = must(await c.db.from("metaadz_connected_assets").select("*").eq("id", c.params.id).eq("owner_id", c.userId).maybeSingle(), "loading connection") as AnyObj | null;
     if (!asset) throw new HttpError(404, "not_found", "Connection not found.");
     if (asset.provider === "meta" && c.url.searchParams.get("revoke") === "true") {
       const token = await getSecret(c.db, asset.id, "meta_access_token");
       if (token) await fetch(`https://graph.facebook.com/${graphVersion()}/me/permissions?access_token=${encodeURIComponent(token)}`, { method: "DELETE" }).catch(() => null);
     }
-    await c.db.from("asset_secrets").delete().eq("asset_id", asset.id);
-    await c.db.from("connected_assets").update({ status: "revoked", status_detail: "Disconnected by user" }).eq("id", asset.id);
+    await c.db.from("metaadz_asset_secrets").delete().eq("asset_id", asset.id);
+    await c.db.from("metaadz_connected_assets").update({ status: "revoked", status_detail: "Disconnected by user" }).eq("id", asset.id);
     await audit(c.db, { owner_id: c.userId, site_id: asset.site_id, actor: c.actor, route: "DELETE /connections/:id", action: `disconnect_${asset.provider}` });
     return { ok: true };
   });

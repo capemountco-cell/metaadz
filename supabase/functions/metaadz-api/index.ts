@@ -1,6 +1,7 @@
-// Authenticated API for the iOS and macOS apps. Base: /functions/v1/api
+// Authenticated API for the iOS and macOS apps. Base: /functions/v1/metaadz-api
 // Every route authenticates the Supabase user, authorizes site ownership, validates input and audits writes.
 import { adminClient } from "../_shared/db.ts";
+import { optionalEnv } from "../_shared/env.ts";
 import { API_CORS, errorResponse, HttpError, json, readJson } from "../_shared/http.ts";
 import { type Ctx, Router, settingsLoader, siteLoader } from "./router.ts";
 import { registerAutomationRoutes } from "./routes_automation.ts";
@@ -18,8 +19,9 @@ registerAutomationRoutes(router);
 router.add("GET", "/health", async () => ({ ok: true }), { public: true });
 
 function routePath(url: URL): string {
-  const i = url.pathname.indexOf("/api");
-  const p = i >= 0 ? url.pathname.slice(i + 4) : url.pathname;
+  const marker = "/metaadz-api";
+  const i = url.pathname.indexOf(marker);
+  const p = i >= 0 ? url.pathname.slice(i + marker.length) : url.pathname;
   return p === "" ? "/" : p;
 }
 
@@ -37,6 +39,11 @@ Deno.serve(async (req) => {
       if (!token) throw new HttpError(401, "unauthenticated", "Sign in required.");
       const { data, error } = await db.auth.getUser(token);
       if (error || !data.user) throw new HttpError(401, "unauthenticated", "Your session expired. Sign in again.");
+      // This Supabase project can be shared with other apps, so MetaAdz can be limited to named accounts.
+      const allowed = (optionalEnv("METAADZ_ALLOWED_EMAILS") ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
+      if (allowed.length && !allowed.includes((data.user.email ?? "").toLowerCase())) {
+        throw new HttpError(403, "not_allowed", "This account isn't enabled for MetaAdz.");
+      }
       userId = data.user.id;
     }
     const body = ["POST", "PATCH", "PUT", "DELETE"].includes(req.method) ? await readJson(req) : {};

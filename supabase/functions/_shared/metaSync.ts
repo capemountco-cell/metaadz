@@ -13,17 +13,17 @@ export async function metaCreds(db: Db, siteId: string): Promise<{ assetId: stri
 }
 
 async function startRun(db: Db, site: Site, kind: string): Promise<string> {
-  const r = must(await db.from("sync_runs").insert({ owner_id: site.owner_id, site_id: site.id, kind }).select("id").single(), "starting sync") as { id: string };
+  const r = must(await db.from("metaadz_sync_runs").insert({ owner_id: site.owner_id, site_id: site.id, kind }).select("id").single(), "starting sync") as { id: string };
   return r.id;
 }
 
 async function finishRun(db: Db, id: string, status: "ok" | "partial" | "error", rows: number, detail?: string): Promise<void> {
-  await db.from("sync_runs").update({ status, rows_written: rows, detail: detail ?? null, finished_at: new Date().toISOString() }).eq("id", id);
+  await db.from("metaadz_sync_runs").update({ status, rows_written: rows, detail: detail ?? null, finished_at: new Date().toISOString() }).eq("id", id);
 }
 
 async function handleMetaFailure(db: Db, site: Site, assetId: string, e: unknown): Promise<string> {
   if (e instanceof MetaApiError && e.authFailed) {
-    await db.from("connected_assets").update({ status: "error", status_detail: "Access token expired or revoked" }).eq("id", assetId);
+    await db.from("metaadz_connected_assets").update({ status: "error", status_detail: "Access token expired or revoked" }).eq("id", assetId);
     await raiseAlert(db, {
       owner_id: site.owner_id, site_id: site.id, severity: "critical", kind: "meta_auth",
       title: "Meta connection expired", body: "Reconnect Meta in Settings. Reporting and automation are paused until then.",
@@ -85,12 +85,12 @@ export async function syncInsights(db: Db, site: Site, opts: { since?: string; u
         return { ...n, owner_id: site.owner_id, site_id: site.id, ad_account_id: creds.adAccountId, attribution_setting: site.attribution_window, fetched_at: fetchedAt };
       });
       for (let i = 0; i < records.length; i += 500) {
-        must(await db.from("insights_daily").upsert(records.slice(i, i + 500), { onConflict: "ad_account_id,ad_id,date" }), "saving insights");
+        must(await db.from("metaadz_insights_daily").upsert(records.slice(i, i + 500), { onConflict: "ad_account_id,ad_id,date" }), "saving insights");
       }
       rows += records.length;
     }
     await finishRun(db, runId, "ok", rows);
-    await db.from("connected_assets").update({ last_verified_at: new Date().toISOString(), status: "connected", status_detail: null }).eq("id", creds.assetId);
+    await db.from("metaadz_connected_assets").update({ last_verified_at: new Date().toISOString(), status: "connected", status_detail: null }).eq("id", creds.assetId);
     return { rows, status: "ok" };
   } catch (e) {
     const detail = await handleMetaFailure(db, site, creds.assetId, e);
@@ -145,7 +145,7 @@ export async function syncObjects(db: Db, site: Site): Promise<{ rows: number; s
       }),
     ];
     for (let i = 0; i < records.length; i += 500) {
-      must(await db.from("meta_objects").upsert(records.slice(i, i + 500), { onConflict: "ad_account_id,meta_id" }), "saving ad objects");
+      must(await db.from("metaadz_meta_objects").upsert(records.slice(i, i + 500), { onConflict: "ad_account_id,meta_id" }), "saving ad objects");
     }
     await finishRun(db, runId, "ok", records.length);
     return { rows: records.length, status: "ok" };

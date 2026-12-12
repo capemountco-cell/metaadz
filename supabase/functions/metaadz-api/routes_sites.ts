@@ -17,13 +17,13 @@ export async function seedCopyKit(db: Db, site: Site): Promise<number> {
   const rows = OCS_SEED_CREATIVES.map((c) => ({
     owner_id: site.owner_id, site_id: site.id, source: "copy_kit", ...c, lint: lintCreative(c, profile),
   }));
-  const ins = must(await db.from("creative_drafts").insert(rows).select("id"), "seeding copy kit") as unknown[];
+  const ins = must(await db.from("metaadz_creative_drafts").insert(rows).select("id"), "seeding copy kit") as unknown[];
   return ins.length;
 }
 
 export async function seedDefaultRules(db: Db, site: Site, targetCpaCents: number | null): Promise<void> {
   const base = { owner_id: site.owner_id, site_id: site.id, dry_run: true, require_approval: true, target_cpa_cents: targetCpaCents };
-  must(await db.from("automation_rules").insert([
+  must(await db.from("metaadz_automation_rules").insert([
     { ...base, name: "Pause ads with no paid orders", kind: "pause_no_purchases", scope_level: "ad", conditions: { min_days: 3, min_spend_multiple_of_target_cpa: 2 } },
     { ...base, name: "Pause ads with CPA far above target", kind: "pause_high_cpa", scope_level: "ad", conditions: { min_days: 3, cpa_multiple: 2.5 } },
     { ...base, name: "Scale proven ad sets gradually", kind: "scale_winner", scope_level: "adset", budget_cap_cents: null, conditions: { min_purchases: 3, window_days: 3, increase_pct: 20 } },
@@ -33,16 +33,16 @@ export async function seedDefaultRules(db: Db, site: Site, targetCpaCents: numbe
 
 export function registerSiteRoutes(r: Router): void {
   r.add("GET", "/sites", async (c) => {
-    return must(await c.db.from("sites").select("*").eq("owner_id", c.userId).order("is_primary", { ascending: false }).order("created_at"), "loading sites");
+    return must(await c.db.from("metaadz_sites").select("*").eq("owner_id", c.userId).order("is_primary", { ascending: false }).order("created_at"), "loading sites");
   });
 
   r.add("POST", "/sites", async (c) => {
     const name = reqString(c.body, "name", 120);
     const domain = normalizeDomain(reqString(c.body, "domain", 253));
     const preset = oneOf(c.body, "preset", ["none", "ourchristmasstory"] as const) ?? (domain === OCS_DOMAIN ? "ourchristmasstory" : "none");
-    const { count } = await c.db.from("sites").select("id", { count: "exact", head: true }).eq("owner_id", c.userId);
+    const { count } = await c.db.from("metaadz_sites").select("id", { count: "exact", head: true }).eq("owner_id", c.userId);
     const isOcs = preset === "ourchristmasstory";
-    const site = must(await c.db.from("sites").insert({
+    const site = must(await c.db.from("metaadz_sites").insert({
       owner_id: c.userId,
       name,
       domain,
@@ -51,7 +51,7 @@ export function registerSiteRoutes(r: Router): void {
       season_end_date: isOcs ? OCS_SEASON.season_end_date : null,
       conversion_definition: "one_time_purchase",
     }).select("*").single(), "creating site") as Site;
-    if (site.is_primary) await c.db.from("sites").update({ is_primary: false }).eq("owner_id", c.userId).neq("id", site.id);
+    if (site.is_primary) await c.db.from("metaadz_sites").update({ is_primary: false }).eq("owner_id", c.userId).neq("id", site.id);
     let seeded = 0;
     if (isOcs) {
       seeded = await seedCopyKit(c.db, site);
@@ -84,10 +84,10 @@ export function registerSiteRoutes(r: Router): void {
     }
     if (b.brand_profile && typeof b.brand_profile === "object") patch.brand_profile = b.brand_profile;
     if (optBool(b, "is_primary") === true) {
-      await c.db.from("sites").update({ is_primary: false }).eq("owner_id", c.userId);
+      await c.db.from("metaadz_sites").update({ is_primary: false }).eq("owner_id", c.userId);
       patch.is_primary = true;
     }
-    const site = must(await c.db.from("sites").update(patch).eq("id", c.params.id).eq("owner_id", c.userId).select("*").maybeSingle(), "updating site");
+    const site = must(await c.db.from("metaadz_sites").update(patch).eq("id", c.params.id).eq("owner_id", c.userId).select("*").maybeSingle(), "updating site");
     if (!site) throw new HttpError(404, "site_not_found", "Site not found.");
     await audit(c.db, { owner_id: c.userId, site_id: c.params.id, actor: c.actor, route: "PATCH /sites/:id", action: "update_site", detail: Object.keys(patch) });
     return site;
@@ -116,10 +116,10 @@ export function registerSiteRoutes(r: Router): void {
     const tz = optString(b, "timezone", 64); if (tz) patch.timezone = tz;
     const cur = optString(b, "reporting_currency", 3); if (cur) patch.reporting_currency = cur.toUpperCase();
     await c.settings();
-    const out = must(await c.db.from("owner_settings").update(patch).eq("owner_id", c.userId).select("*").single(), "saving settings");
+    const out = must(await c.db.from("metaadz_owner_settings").update(patch).eq("owner_id", c.userId).select("*").single(), "saving settings");
     if (patch.kill_switch === true) {
       // Cancel anything waiting to run.
-      await c.db.from("automation_actions").update({ status: "superseded", error: "Kill switch on" }).eq("owner_id", c.userId).in("status", ["recommended", "pending_approval", "approved"]);
+      await c.db.from("metaadz_automation_actions").update({ status: "superseded", error: "Kill switch on" }).eq("owner_id", c.userId).in("status", ["recommended", "pending_approval", "approved"]);
     }
     await audit(c.db, { owner_id: c.userId, actor: c.actor, route: "PATCH /settings", action: "update_settings", detail: patch });
     return out;
@@ -127,24 +127,24 @@ export function registerSiteRoutes(r: Router): void {
 
   r.add("GET", "/bootstrap", async (c) => {
     const settings = await c.settings();
-    const sites = must(await c.db.from("sites").select("*").eq("owner_id", c.userId).order("is_primary", { ascending: false }).order("created_at"), "loading sites");
-    const connections = must(await c.db.from("connected_assets").select("id, site_id, provider, ad_account_id, pixel_id, page_id, instagram_actor_id, stripe_account_id, display_name, status, status_detail, scopes, token_expires_at, connected_at, last_verified_at").eq("owner_id", c.userId), "loading connections");
-    const { count } = await c.db.from("alerts").select("id", { count: "exact", head: true }).eq("owner_id", c.userId).is("acknowledged_at", null);
+    const sites = must(await c.db.from("metaadz_sites").select("*").eq("owner_id", c.userId).order("is_primary", { ascending: false }).order("created_at"), "loading sites");
+    const connections = must(await c.db.from("metaadz_connected_assets").select("id, site_id, provider, ad_account_id, pixel_id, page_id, instagram_actor_id, stripe_account_id, display_name, status, status_detail, scopes, token_expires_at, connected_at, last_verified_at").eq("owner_id", c.userId), "loading connections");
+    const { count } = await c.db.from("metaadz_alerts").select("id", { count: "exact", head: true }).eq("owner_id", c.userId).is("acknowledged_at", null);
     return { user_id: c.userId, settings, sites, connections, unread_alerts: count ?? 0 };
   });
 
   r.add("GET", "/alerts", async (c) => {
-    return must(await c.db.from("alerts").select("*").eq("owner_id", c.userId).order("created_at", { ascending: false }).limit(100), "loading alerts");
+    return must(await c.db.from("metaadz_alerts").select("*").eq("owner_id", c.userId).order("created_at", { ascending: false }).limit(100), "loading alerts");
   });
 
   r.add("POST", "/alerts/:id/ack", async (c) => {
-    must(await c.db.from("alerts").update({ acknowledged_at: new Date().toISOString() }).eq("id", c.params.id).eq("owner_id", c.userId), "acknowledging alert");
+    must(await c.db.from("metaadz_alerts").update({ acknowledged_at: new Date().toISOString() }).eq("id", c.params.id).eq("owner_id", c.userId), "acknowledging alert");
     return { ok: true };
   });
 
   r.add("GET", "/audit", async (c) => {
     const limit = Math.min(Number(c.url.searchParams.get("limit") ?? 200), 1000);
-    let q = c.db.from("audit_log").select("*").eq("owner_id", c.userId).order("created_at", { ascending: false }).limit(limit);
+    let q = c.db.from("metaadz_audit_log").select("*").eq("owner_id", c.userId).order("created_at", { ascending: false }).limit(limit);
     const siteId = c.url.searchParams.get("site_id");
     if (siteId) q = q.eq("site_id", siteId);
     return must(await q, "loading audit log");
@@ -155,7 +155,7 @@ export function registerSiteRoutes(r: Router): void {
     const anon = optString(c.body, "anonymous_id", 128);
     const uid = optString(c.body, "user_id", 200);
     if (!anon && !uid) throw new HttpError(400, "invalid_input", "Provide anonymous_id or user_id.");
-    let q = c.db.from("visitor_attribution").delete().eq("site_id", site.id);
+    let q = c.db.from("metaadz_visitor_attribution").delete().eq("site_id", site.id);
     q = anon ? q.eq("anonymous_id", anon) : q.eq("user_id", uid!);
     const deleted = must(await q.select("id"), "deleting visitor data") as unknown[];
     await audit(c.db, { owner_id: c.userId, site_id: site.id, actor: c.actor, route: "POST /privacy/delete-visitor", action: "privacy_delete", detail: { count: deleted.length } });

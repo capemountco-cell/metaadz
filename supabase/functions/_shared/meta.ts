@@ -4,7 +4,7 @@ import { optionalEnv } from "./env.ts";
 import { HttpError } from "./http.ts";
 
 export function graphVersion(): string {
-  return optionalEnv("META_GRAPH_VERSION") ?? DEFAULT_GRAPH_VERSION;
+  return optionalEnv("METAADZ_META_GRAPH_VERSION") ?? DEFAULT_GRAPH_VERSION;
 }
 
 export function graphBase(): string {

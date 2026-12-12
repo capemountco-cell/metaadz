@@ -1,4 +1,4 @@
-// POST /functions/v1/stripe-webhook?site=<site_id>
+// POST /functions/v1/metaadz-stripe-webhook?site=<site_id>
 // Verifies the Stripe-Signature, records the event idempotently, updates the payment ledger and
 // queues the Meta CAPI Purchase. Never trusts the browser: this is the only path that creates purchases.
 import { verifyStripeSignature } from "../_shared/core/stripeSignature.ts";
@@ -26,7 +26,7 @@ Deno.serve(async (req) => {
   const asset = await assetFor(db, site.id, "stripe");
   const secrets = [
     asset ? await getSecret(db, asset.id, "stripe_webhook_secret") : null,
-    site.is_primary ? optionalEnv("STRIPE_WEBHOOK_SECRET") ?? null : null,
+    site.is_primary ? optionalEnv("METAADZ_STRIPE_WEBHOOK_SECRET") ?? null : null,
   ].filter((s): s is string => !!s);
   if (secrets.length === 0) return text(503, "webhook secret not configured for this site");
   const sig = await verifyStripeSignature(raw, req.headers.get("stripe-signature"), secrets);
@@ -41,12 +41,12 @@ Deno.serve(async (req) => {
   const objectId = event?.data?.object?.id ?? null;
 
   // Idempotency: one row per Stripe event id. Already processed => acknowledge.
-  const ins = await db.from("stripe_events").insert({
+  const ins = await db.from("metaadz_stripe_events").insert({
     owner_id: site.owner_id, site_id: site.id, stripe_event_id: event.id, type: event.type, object_id: objectId, livemode: !!event.livemode,
   }).select("id").single();
   let rowId: string;
   if (ins.error?.code === "23505") {
-    const prev = must(await db.from("stripe_events").select("id, status, site_id").eq("stripe_event_id", event.id).single(), "loading event") as { id: string; status: string; site_id: string };
+    const prev = must(await db.from("metaadz_stripe_events").select("id, status, site_id").eq("stripe_event_id", event.id).single(), "loading event") as { id: string; status: string; site_id: string };
     if (prev.site_id !== site.id) return text(409, "event belongs to a different site");
     if (prev.status === "processed" || prev.status === "ignored") return text(200, "duplicate");
     rowId = prev.id; // previously errored: reprocess (ledger writes are idempotent)
@@ -62,7 +62,7 @@ Deno.serve(async (req) => {
     } else if (fact.type === "adjustment") {
       await ingestAdjustment(db, site, fact);
     }
-    await db.from("stripe_events").update({
+    await db.from("metaadz_stripe_events").update({
       status: fact.type === "ignore" ? "ignored" : "processed",
       error: fact.type === "ignore" ? fact.reason : null,
       processed_at: new Date().toISOString(),
@@ -76,7 +76,7 @@ Deno.serve(async (req) => {
     return text(200, "ok");
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    await db.from("stripe_events").update({ status: "error", error: msg }).eq("id", rowId);
+    await db.from("metaadz_stripe_events").update({ status: "error", error: msg }).eq("id", rowId);
     // 500 makes Stripe retry with backoff.
     return text(500, "processing error");
   }

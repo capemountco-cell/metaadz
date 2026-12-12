@@ -22,7 +22,7 @@ const OPTIMIZATION: Record<string, { goal: string; event?: string }> = {
 export async function validateDraft(db: Db, site: Site, settings: OwnerSettings, draft: AnyObj): Promise<AnyObj[]> {
   let creativeIssues = null;
   if (draft.creative_id) {
-    const c = must(await db.from("creative_drafts").select("*").eq("id", draft.creative_id).eq("site_id", site.id).maybeSingle(), "loading creative") as AnyObj | null;
+    const c = must(await db.from("metaadz_creative_drafts").select("*").eq("id", draft.creative_id).eq("site_id", site.id).maybeSingle(), "loading creative") as AnyObj | null;
     if (c) creativeIssues = lintCreative(c as never, site.brand_profile as BrandProfile);
   }
   const meta = await assetFor(db, site.id, "meta");
@@ -44,23 +44,23 @@ async function uploadImage(token: string, act: string, imageUrl: string): Promis
 
 export async function publishDraft(db: Db, site: Site, settings: OwnerSettings, draftId: string, actor: string): Promise<AnyObj> {
   if (settings.kill_switch) throw new HttpError(409, "kill_switch", "Kill switch is on. Turn it off in Settings to publish.");
-  const draft = must(await db.from("ad_drafts").select("*").eq("id", draftId).eq("site_id", site.id).maybeSingle(), "loading draft") as AnyObj | null;
+  const draft = must(await db.from("metaadz_ad_drafts").select("*").eq("id", draftId).eq("site_id", site.id).maybeSingle(), "loading draft") as AnyObj | null;
   if (!draft) throw new HttpError(404, "draft_not_found", "Draft not found.");
   if (draft.status === "published_paused") throw new HttpError(409, "already_published", "This draft is already published.");
   if (draft.status === "publishing") throw new HttpError(409, "publishing", "This draft is already being published.");
 
   const issues = await validateDraft(db, site, settings, draft);
   if (issues.some((i) => i.severity === "error")) {
-    must(await db.from("ad_drafts").update({ validation: issues, status: "draft" }).eq("id", draftId), "saving validation");
+    must(await db.from("metaadz_ad_drafts").update({ validation: issues, status: "draft" }).eq("id", draftId), "saving validation");
     throw new HttpError(422, "validation_failed", issues.filter((i) => i.severity === "error").map((i) => i.message).join(" "));
   }
-  const creative = must(await db.from("creative_drafts").select("*").eq("id", draft.creative_id).single(), "loading creative") as AnyObj;
+  const creative = must(await db.from("metaadz_creative_drafts").select("*").eq("id", draft.creative_id).single(), "loading creative") as AnyObj;
   const creds = await metaCreds(db, site.id);
   if (!creds) throw new HttpError(409, "meta_not_connected", "Connect Meta first.");
   if (!creds.pageId) throw new HttpError(409, "meta_no_page", "Select a Facebook Page in Settings.");
 
   // Claim the draft (prevents double publish).
-  const claim = must(await db.from("ad_drafts").update({ status: "publishing", validation: issues, publish_error: null }).eq("id", draftId).in("status", ["draft", "validated", "failed"]).select("id"), "claiming draft") as AnyObj[];
+  const claim = must(await db.from("metaadz_ad_drafts").update({ status: "publishing", validation: issues, publish_error: null }).eq("id", draftId).in("status", ["draft", "validated", "failed"]).select("id"), "claiming draft") as AnyObj[];
   if (claim.length === 0) throw new HttpError(409, "publishing", "This draft is already being published.");
 
   const act = creds.adAccountId;
@@ -72,7 +72,7 @@ export async function publishDraft(db: Db, site: Site, settings: OwnerSettings, 
   };
   const save = async (patch: AnyObj) => {
     Object.assign(ids, patch);
-    await db.from("ad_drafts").update(patch).eq("id", draftId);
+    await db.from("metaadz_ad_drafts").update(patch).eq("id", draftId);
   };
   try {
     if (!ids.meta_campaign_id) {
@@ -139,10 +139,10 @@ export async function publishDraft(db: Db, site: Site, settings: OwnerSettings, 
       status: "PAUSED",
     });
     const publishedAt = new Date().toISOString();
-    must(await db.from("ad_drafts").update({ meta_ad_id: ad.id, status: "published_paused", published_at: publishedAt }).eq("id", draftId), "saving publish result");
+    must(await db.from("metaadz_ad_drafts").update({ meta_ad_id: ad.id, status: "published_paused", published_at: publishedAt }).eq("id", draftId), "saving publish result");
     // Record the new objects so they show up before the next object sync.
     const base = { owner_id: site.owner_id, site_id: site.id, ad_account_id: act, created_by_app: true, last_seen_at: publishedAt };
-    await db.from("meta_objects").upsert([
+    await db.from("metaadz_meta_objects").upsert([
       { ...base, level: "campaign", meta_id: ids.meta_campaign_id, campaign_meta_id: ids.meta_campaign_id, name: draft.name, status: "PAUSED", effective_status: "PAUSED", objective: draft.objective },
       { ...base, level: "adset", meta_id: ids.meta_adset_id, parent_meta_id: ids.meta_campaign_id, campaign_meta_id: ids.meta_campaign_id, name: `${draft.name} - ad set`, status: "PAUSED", effective_status: "PAUSED", daily_budget_cents: draft.daily_budget_cents },
       {
@@ -154,7 +154,7 @@ export async function publishDraft(db: Db, site: Site, settings: OwnerSettings, 
     return { ...ids, meta_ad_id: ad.id, status: "published_paused" };
   } catch (e) {
     const msg = e instanceof MetaApiError || e instanceof HttpError ? e.message : "Publish failed";
-    await db.from("ad_drafts").update({ status: "failed", publish_error: msg }).eq("id", draftId);
+    await db.from("metaadz_ad_drafts").update({ status: "failed", publish_error: msg }).eq("id", draftId);
     await audit(db, { owner_id: site.owner_id, site_id: site.id, actor, route: "POST /ads/drafts/:id/publish", action: "publish_failed", target: draftId, detail: { error: msg, partial_ids: ids } });
     throw e instanceof HttpError ? e : metaErrorToHttp(e);
   }
@@ -169,7 +169,7 @@ export async function applyObjectChange(
 ): Promise<AnyObj> {
   const creds = await metaCreds(db, site.id);
   if (!creds) throw new HttpError(409, "meta_not_connected", "Connect Meta first.");
-  const obj = must(await db.from("meta_objects").select("*").eq("site_id", site.id).eq("meta_id", metaId).maybeSingle(), "loading object") as AnyObj | null;
+  const obj = must(await db.from("metaadz_meta_objects").select("*").eq("site_id", site.id).eq("meta_id", metaId).maybeSingle(), "loading object") as AnyObj | null;
   if (!obj) throw new HttpError(404, "object_not_found", "Campaign, ad set or ad not found. Try syncing.");
   const params: AnyObj = {};
   if (change.status) params.status = change.status;
@@ -188,6 +188,6 @@ export async function applyObjectChange(
     patch.effective_status = change.status;
   }
   if (change.daily_budget_cents !== undefined) patch.daily_budget_cents = change.daily_budget_cents;
-  await db.from("meta_objects").update(patch).eq("id", obj.id);
+  await db.from("metaadz_meta_objects").update(patch).eq("id", obj.id);
   return { before: { status: obj.status, daily_budget_cents: obj.daily_budget_cents }, after: { ...change } };
 }

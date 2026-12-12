@@ -19,16 +19,16 @@ interface AttributionRow {
 async function resolveAttribution(db: Db, site: Site, fact: PaymentFact): Promise<AttributionRow | null> {
   const cols = "id, meta_ad_id, meta_campaign_id, utm_campaign, utm_term, utm_content, landing_url";
   if (fact.attributionId && UUID.test(fact.attributionId)) {
-    const row = must(await db.from("visitor_attribution").select(cols).eq("id", fact.attributionId).eq("site_id", site.id).maybeSingle(), "loading attribution");
+    const row = must(await db.from("metaadz_visitor_attribution").select(cols).eq("id", fact.attributionId).eq("site_id", site.id).maybeSingle(), "loading attribution");
     if (row) return row as AttributionRow;
   }
   if (fact.anonymousId) {
-    const row = must(await db.from("visitor_attribution").select(cols).eq("anonymous_id", fact.anonymousId).eq("site_id", site.id).maybeSingle(), "loading attribution");
+    const row = must(await db.from("metaadz_visitor_attribution").select(cols).eq("anonymous_id", fact.anonymousId).eq("site_id", site.id).maybeSingle(), "loading attribution");
     if (row) return row as AttributionRow;
   }
   if (fact.userId) {
     const row = must(
-      await db.from("visitor_attribution").select(cols).eq("user_id", fact.userId).eq("site_id", site.id).order("last_touch_at", { ascending: false }).limit(1).maybeSingle(),
+      await db.from("metaadz_visitor_attribution").select(cols).eq("user_id", fact.userId).eq("site_id", site.id).order("last_touch_at", { ascending: false }).limit(1).maybeSingle(),
       "loading attribution",
     );
     if (row) return row as AttributionRow;
@@ -72,7 +72,7 @@ export async function ingestPayment(db: Db, site: Site, fact: PaymentFact): Prom
   // Merge with an existing row (e.g. subscription checkout + first invoice share a ledger key):
   // keep existing non-null values, fill in what's new.
   const existing = must(
-    await db.from("payments").select("*").eq("site_id", site.id).eq("ledger_key", fact.ledgerKey).maybeSingle(),
+    await db.from("metaadz_payments").select("*").eq("site_id", site.id).eq("ledger_key", fact.ledgerKey).maybeSingle(),
     "loading payment",
   ) as Record<string, unknown> | null;
   let paymentId: string;
@@ -81,13 +81,13 @@ export async function ingestPayment(db: Db, site: Site, fact: PaymentFact): Prom
     for (const [k, v] of Object.entries(row)) {
       if (v !== null && (existing[k] === null || existing[k] === undefined)) patch[k] = v;
     }
-    if (Object.keys(patch).length > 0) must(await db.from("payments").update(patch).eq("id", existing.id as string), "updating payment");
+    if (Object.keys(patch).length > 0) must(await db.from("metaadz_payments").update(patch).eq("id", existing.id as string), "updating payment");
     paymentId = existing.id as string;
   } else {
-    const ins = await db.from("payments").insert(row).select("id").single();
+    const ins = await db.from("metaadz_payments").insert(row).select("id").single();
     if (ins.error?.code === "23505") {
       // Concurrent delivery of a sibling event won the race; re-read.
-      const again = must(await db.from("payments").select("id").eq("site_id", site.id).eq("ledger_key", fact.ledgerKey).single(), "re-reading payment") as { id: string };
+      const again = must(await db.from("metaadz_payments").select("id").eq("site_id", site.id).eq("ledger_key", fact.ledgerKey).single(), "re-reading payment") as { id: string };
       paymentId = again.id;
     } else {
       paymentId = (must(ins, "inserting payment") as { id: string }).id;
@@ -100,7 +100,7 @@ export async function ingestPayment(db: Db, site: Site, fact: PaymentFact): Prom
   if (!shouldSend) return { paymentId, metaEventId: null };
   const eventId = metaEventIdFor(fact);
   const eventName = metaEventNameFor(fact.kind);
-  const q = await db.from("meta_events").upsert(
+  const q = await db.from("metaadz_meta_events").upsert(
     {
       owner_id: site.owner_id,
       site_id: site.id,
@@ -124,12 +124,12 @@ export async function ingestAdjustment(db: Db, site: Site, fact: AdjustmentFact)
   let payment: { id: string; amount_cents: number; refunded_cents: number } | null = null;
   const cols = "id, amount_cents, refunded_cents";
   if (fact.paymentIntentId) {
-    payment = must(await db.from("payments").select(cols).eq("site_id", site.id).eq("stripe_payment_intent_id", fact.paymentIntentId).limit(1).maybeSingle(), "finding payment");
+    payment = must(await db.from("metaadz_payments").select(cols).eq("site_id", site.id).eq("stripe_payment_intent_id", fact.paymentIntentId).limit(1).maybeSingle(), "finding payment");
   }
   if (!payment && fact.chargeId) {
-    payment = must(await db.from("payments").select(cols).eq("site_id", site.id).eq("stripe_charge_id", fact.chargeId).limit(1).maybeSingle(), "finding payment");
+    payment = must(await db.from("metaadz_payments").select(cols).eq("site_id", site.id).eq("stripe_charge_id", fact.chargeId).limit(1).maybeSingle(), "finding payment");
   }
-  const ins = await db.from("payment_adjustments").insert({
+  const ins = await db.from("metaadz_payment_adjustments").insert({
     owner_id: site.owner_id,
     site_id: site.id,
     payment_id: payment?.id ?? null,
@@ -158,6 +158,6 @@ export async function ingestAdjustment(db: Db, site: Site, fact: AdjustmentFact)
     patch.status = "disputed";
     patch.disputed_cents = fact.amountCents;
   }
-  must(await db.from("payments").update(patch).eq("id", payment.id), "updating payment status");
+  must(await db.from("metaadz_payments").update(patch).eq("id", payment.id), "updating payment status");
   return payment.id;
 }

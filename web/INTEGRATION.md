@@ -11,7 +11,7 @@ Put it after the Meta Pixel base code. Get `data-site-key` and the endpoint from
 ```html
 <script async src="https://ourchristmasstory.org/metaadz-tracker.js"
         data-site-key="pk_site_REPLACE_ME"
-        data-endpoint="https://<project-ref>.supabase.co/functions/v1/track"
+        data-endpoint="https://<project-ref>.supabase.co/functions/v1/metaadz-track"
         data-consent="unknown"></script>
 ```
 
@@ -64,7 +64,7 @@ the buyer never returns to the thank-you page.
 ## 4. Stripe webhook
 
 In Stripe → Developers → Webhooks, add the endpoint shown in the app (**Settings → Stripe**):
-`https://<project-ref>.supabase.co/functions/v1/stripe-webhook?site=<site_id>` with these events:
+`https://<project-ref>.supabase.co/functions/v1/metaadz-stripe-webhook?site=<site_id>` with these events:
 
 - `checkout.session.completed`
 - `checkout.session.async_payment_succeeded`

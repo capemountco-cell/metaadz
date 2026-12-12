@@ -1,14 +1,14 @@
 -- MetaAdz: Stripe -> Meta Ads Conversion Tracker
 -- Core schema. Every client-visible table carries owner_id and has RLS scoped to auth.uid().
--- Secrets live in asset_secrets, which has RLS enabled and NO policies (service role only).
+-- Secrets live in metaadz_asset_secrets, which has RLS enabled and NO policies (service role only).
 
 create extension if not exists pgcrypto;
 
 -- ---------------------------------------------------------------------------
 -- Helpers
 -- ---------------------------------------------------------------------------
-create or replace function public.set_updated_at() returns trigger
-language plpgsql as $$
+create or replace function public.metaadz_set_updated_at() returns trigger
+language plpgsql set search_path = '' as $$
 begin
   new.updated_at = now();
   return new;
@@ -17,7 +17,7 @@ end $$;
 -- ---------------------------------------------------------------------------
 -- Owner-level settings (global kill switch, automation defaults)
 -- ---------------------------------------------------------------------------
-create table public.owner_settings (
+create table public.metaadz_owner_settings (
   owner_id uuid primary key references auth.users (id) on delete cascade,
   kill_switch boolean not null default false,
   automation_mode text not null default 'dry_run'
@@ -32,20 +32,20 @@ create table public.owner_settings (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
-create trigger owner_settings_updated before update on public.owner_settings
-  for each row execute function public.set_updated_at();
+create trigger owner_settings_updated before update on public.metaadz_owner_settings
+  for each row execute function public.metaadz_set_updated_at();
 
 -- ---------------------------------------------------------------------------
 -- Sites: one row per website/business we track (ourchristmasstory.org first).
 -- ---------------------------------------------------------------------------
-create table public.sites (
+create table public.metaadz_sites (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users (id) on delete cascade,
   name text not null,
   domain text not null,
   is_primary boolean not null default false,
   -- Public, non-secret key the website tracker sends with attribution beacons.
-  public_key text not null unique default ('pk_site_' || encode(gen_random_bytes(16), 'hex')),
+  public_key text not null unique default ('pk_site_' || encode(extensions.gen_random_bytes(16), 'hex')),
   currency text not null default 'USD',
   timezone text not null default 'America/New_York',
   -- 'one_time_purchase' | 'first_subscription_payment' | 'any_paid_checkout'
@@ -63,17 +63,17 @@ create table public.sites (
   updated_at timestamptz not null default now(),
   unique (owner_id, domain)
 );
-create index sites_owner_idx on public.sites (owner_id);
-create trigger sites_updated before update on public.sites
-  for each row execute function public.set_updated_at();
+create index metaadz_sites_owner_idx on public.metaadz_sites (owner_id);
+create trigger sites_updated before update on public.metaadz_sites
+  for each row execute function public.metaadz_set_updated_at();
 
 -- ---------------------------------------------------------------------------
 -- Connected provider assets (Stripe account, Meta ad account / pixel / page)
 -- ---------------------------------------------------------------------------
-create table public.connected_assets (
+create table public.metaadz_connected_assets (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users (id) on delete cascade,
-  site_id uuid references public.sites (id) on delete cascade,
+  site_id uuid references public.metaadz_sites (id) on delete cascade,
   provider text not null check (provider in ('stripe', 'meta')),
   business_id text,
   ad_account_id text,          -- 'act_123...'
@@ -92,13 +92,13 @@ create table public.connected_assets (
   updated_at timestamptz not null default now(),
   unique (site_id, provider)
 );
-create index connected_assets_owner_idx on public.connected_assets (owner_id);
-create trigger connected_assets_updated before update on public.connected_assets
-  for each row execute function public.set_updated_at();
+create index metaadz_connected_assets_owner_idx on public.metaadz_connected_assets (owner_id);
+create trigger connected_assets_updated before update on public.metaadz_connected_assets
+  for each row execute function public.metaadz_set_updated_at();
 
 -- Encrypted secrets. Never exposed to clients (RLS on, no policies).
-create table public.asset_secrets (
-  asset_id uuid not null references public.connected_assets (id) on delete cascade,
+create table public.metaadz_asset_secrets (
+  asset_id uuid not null references public.metaadz_connected_assets (id) on delete cascade,
   kind text not null check (kind in ('stripe_secret_key', 'stripe_webhook_secret', 'meta_access_token', 'meta_capi_token')),
   ciphertext text not null,    -- base64(iv || AES-GCM ciphertext), key = TOKEN_ENCRYPTION_KEY secret
   created_at timestamptz not null default now(),
@@ -108,10 +108,10 @@ create table public.asset_secrets (
 -- ---------------------------------------------------------------------------
 -- First-party attribution captured by the website tracker
 -- ---------------------------------------------------------------------------
-create table public.visitor_attribution (
+create table public.metaadz_visitor_attribution (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users (id) on delete cascade,
-  site_id uuid not null references public.sites (id) on delete cascade,
+  site_id uuid not null references public.metaadz_sites (id) on delete cascade,
   anonymous_id text not null,
   user_id text,                -- the site's own internal user/customer reference, if any
   fbp text,
@@ -135,16 +135,16 @@ create table public.visitor_attribution (
   touch_count int not null default 1,
   unique (site_id, anonymous_id)
 );
-create index visitor_attribution_owner_idx on public.visitor_attribution (owner_id, site_id);
-create index visitor_attribution_ad_idx on public.visitor_attribution (meta_ad_id);
+create index metaadz_visitor_attribution_owner_idx on public.metaadz_visitor_attribution (owner_id, site_id);
+create index metaadz_visitor_attribution_ad_idx on public.metaadz_visitor_attribution (meta_ad_id);
 
 -- ---------------------------------------------------------------------------
 -- Stripe webhook ledger (dedupe + operational trace)
 -- ---------------------------------------------------------------------------
-create table public.stripe_events (
+create table public.metaadz_stripe_events (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users (id) on delete cascade,
-  site_id uuid not null references public.sites (id) on delete cascade,
+  site_id uuid not null references public.metaadz_sites (id) on delete cascade,
   stripe_event_id text not null unique,
   type text not null,
   object_id text,
@@ -154,16 +154,16 @@ create table public.stripe_events (
   status text not null default 'received' check (status in ('received', 'processed', 'ignored', 'error')),
   error text
 );
-create index stripe_events_owner_idx on public.stripe_events (owner_id, site_id, received_at desc);
+create index metaadz_stripe_events_owner_idx on public.metaadz_stripe_events (owner_id, site_id, received_at desc);
 
 -- ---------------------------------------------------------------------------
 -- Payments: Stripe is the ledger for money.
 -- ledger_key: 'cs:<checkout_session>' | 'subfirst:<subscription>' | 'inv:<invoice>' | 'pi:<payment_intent>'
 -- ---------------------------------------------------------------------------
-create table public.payments (
+create table public.metaadz_payments (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users (id) on delete cascade,
-  site_id uuid not null references public.sites (id) on delete cascade,
+  site_id uuid not null references public.metaadz_sites (id) on delete cascade,
   ledger_key text not null,
   kind text not null check (kind in ('one_time', 'subscription_first', 'subscription_renewal')),
   stripe_checkout_session_id text,
@@ -180,7 +180,7 @@ create table public.payments (
   refunded_cents bigint not null default 0,
   disputed_cents bigint not null default 0,
   is_acquisition boolean not null default false,
-  attribution_id uuid references public.visitor_attribution (id) on delete set null,
+  attribution_id uuid references public.metaadz_visitor_attribution (id) on delete set null,
   meta_ad_id text,             -- copied from attribution for fast per-ad joins
   meta_campaign_id text,
   event_source_url text,
@@ -190,18 +190,18 @@ create table public.payments (
   updated_at timestamptz not null default now(),
   unique (site_id, ledger_key)
 );
-create index payments_owner_paid_idx on public.payments (owner_id, site_id, paid_at desc);
-create index payments_ad_idx on public.payments (meta_ad_id, paid_at);
-create unique index payments_charge_uidx on public.payments (stripe_charge_id) where stripe_charge_id is not null;
-create trigger payments_updated before update on public.payments
-  for each row execute function public.set_updated_at();
+create index metaadz_payments_owner_paid_idx on public.metaadz_payments (owner_id, site_id, paid_at desc);
+create index metaadz_payments_ad_idx on public.metaadz_payments (meta_ad_id, paid_at);
+create unique index metaadz_payments_charge_uidx on public.metaadz_payments (stripe_charge_id) where stripe_charge_id is not null;
+create trigger payments_updated before update on public.metaadz_payments
+  for each row execute function public.metaadz_set_updated_at();
 
 -- Refund / chargeback lifecycle facts (separate from the payment row)
-create table public.payment_adjustments (
+create table public.metaadz_payment_adjustments (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users (id) on delete cascade,
-  site_id uuid not null references public.sites (id) on delete cascade,
-  payment_id uuid references public.payments (id) on delete cascade,
+  site_id uuid not null references public.metaadz_sites (id) on delete cascade,
+  payment_id uuid references public.metaadz_payments (id) on delete cascade,
   kind text not null check (kind in ('refund', 'dispute_opened', 'dispute_won', 'dispute_lost')),
   stripe_object_id text not null,
   amount_cents bigint not null,
@@ -209,17 +209,17 @@ create table public.payment_adjustments (
   occurred_at timestamptz not null default now(),
   unique (kind, stripe_object_id)
 );
-create index payment_adjustments_owner_idx on public.payment_adjustments (owner_id, site_id, occurred_at desc);
+create index metaadz_payment_adjustments_owner_idx on public.metaadz_payment_adjustments (owner_id, site_id, occurred_at desc);
 
 -- ---------------------------------------------------------------------------
 -- Meta Conversions API deliveries
 -- ---------------------------------------------------------------------------
-create table public.meta_events (
+create table public.metaadz_meta_events (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users (id) on delete cascade,
-  site_id uuid not null references public.sites (id) on delete cascade,
+  site_id uuid not null references public.metaadz_sites (id) on delete cascade,
   event_id text not null,
-  payment_id uuid references public.payments (id) on delete cascade,
+  payment_id uuid references public.metaadz_payments (id) on delete cascade,
   event_name text not null default 'Purchase',
   event_time timestamptz not null,
   value_cents bigint,
@@ -235,16 +235,16 @@ create table public.meta_events (
   created_at timestamptz not null default now(),
   unique (site_id, event_name, event_id)
 );
-create index meta_events_queue_idx on public.meta_events (status, next_attempt_at);
-create index meta_events_owner_idx on public.meta_events (owner_id, site_id, created_at desc);
+create index metaadz_meta_events_queue_idx on public.metaadz_meta_events (status, next_attempt_at);
+create index metaadz_meta_events_owner_idx on public.metaadz_meta_events (owner_id, site_id, created_at desc);
 
 -- ---------------------------------------------------------------------------
 -- Meta ad objects + daily insights
 -- ---------------------------------------------------------------------------
-create table public.meta_objects (
+create table public.metaadz_meta_objects (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users (id) on delete cascade,
-  site_id uuid not null references public.sites (id) on delete cascade,
+  site_id uuid not null references public.metaadz_sites (id) on delete cascade,
   ad_account_id text not null,
   level text not null check (level in ('campaign', 'adset', 'ad')),
   meta_id text not null,
@@ -261,13 +261,13 @@ create table public.meta_objects (
   last_seen_at timestamptz not null default now(),
   unique (ad_account_id, meta_id)
 );
-create index meta_objects_owner_idx on public.meta_objects (owner_id, site_id, level);
-create index meta_objects_parent_idx on public.meta_objects (parent_meta_id);
+create index metaadz_meta_objects_owner_idx on public.metaadz_meta_objects (owner_id, site_id, level);
+create index metaadz_meta_objects_parent_idx on public.metaadz_meta_objects (parent_meta_id);
 
-create table public.insights_daily (
+create table public.metaadz_insights_daily (
   id bigserial primary key,
   owner_id uuid not null references auth.users (id) on delete cascade,
-  site_id uuid not null references public.sites (id) on delete cascade,
+  site_id uuid not null references public.metaadz_sites (id) on delete cascade,
   date date not null,
   ad_account_id text not null,
   campaign_id text,
@@ -287,12 +287,12 @@ create table public.insights_daily (
   fetched_at timestamptz not null default now(),
   unique (ad_account_id, ad_id, date)
 );
-create index insights_daily_owner_idx on public.insights_daily (owner_id, site_id, date);
+create index metaadz_insights_daily_owner_idx on public.metaadz_insights_daily (owner_id, site_id, date);
 
-create table public.sync_runs (
+create table public.metaadz_sync_runs (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users (id) on delete cascade,
-  site_id uuid not null references public.sites (id) on delete cascade,
+  site_id uuid not null references public.metaadz_sites (id) on delete cascade,
   kind text not null check (kind in ('insights', 'objects', 'capi_retry', 'automation')),
   started_at timestamptz not null default now(),
   finished_at timestamptz,
@@ -300,15 +300,15 @@ create table public.sync_runs (
   rows_written int not null default 0,
   detail text
 );
-create index sync_runs_owner_idx on public.sync_runs (owner_id, site_id, kind, started_at desc);
+create index metaadz_sync_runs_owner_idx on public.metaadz_sync_runs (owner_id, site_id, kind, started_at desc);
 
 -- ---------------------------------------------------------------------------
 -- Creative drafts + ad drafts (publish -> Meta, always PAUSED)
 -- ---------------------------------------------------------------------------
-create table public.creative_drafts (
+create table public.metaadz_creative_drafts (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users (id) on delete cascade,
-  site_id uuid not null references public.sites (id) on delete cascade,
+  site_id uuid not null references public.metaadz_sites (id) on delete cascade,
   source text not null default 'manual' check (source in ('manual', 'copy_kit', 'ai')),
   angle text,                  -- emotional | direct | gift_giver | ...
   headline text not null,
@@ -325,15 +325,15 @@ create table public.creative_drafts (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
-create index creative_drafts_owner_idx on public.creative_drafts (owner_id, site_id, created_at desc);
-create trigger creative_drafts_updated before update on public.creative_drafts
-  for each row execute function public.set_updated_at();
+create index metaadz_creative_drafts_owner_idx on public.metaadz_creative_drafts (owner_id, site_id, created_at desc);
+create trigger creative_drafts_updated before update on public.metaadz_creative_drafts
+  for each row execute function public.metaadz_set_updated_at();
 
-create table public.ad_drafts (
+create table public.metaadz_ad_drafts (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users (id) on delete cascade,
-  site_id uuid not null references public.sites (id) on delete cascade,
-  creative_id uuid references public.creative_drafts (id) on delete set null,
+  site_id uuid not null references public.metaadz_sites (id) on delete cascade,
+  creative_id uuid references public.metaadz_creative_drafts (id) on delete set null,
   name text not null,
   objective text not null default 'OUTCOME_SALES',
   existing_campaign_id text,
@@ -357,17 +357,17 @@ create table public.ad_drafts (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
-create index ad_drafts_owner_idx on public.ad_drafts (owner_id, site_id, created_at desc);
-create trigger ad_drafts_updated before update on public.ad_drafts
-  for each row execute function public.set_updated_at();
+create index metaadz_ad_drafts_owner_idx on public.metaadz_ad_drafts (owner_id, site_id, created_at desc);
+create trigger ad_drafts_updated before update on public.metaadz_ad_drafts
+  for each row execute function public.metaadz_set_updated_at();
 
 -- ---------------------------------------------------------------------------
 -- Automation rules + action log
 -- ---------------------------------------------------------------------------
-create table public.automation_rules (
+create table public.metaadz_automation_rules (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users (id) on delete cascade,
-  site_id uuid not null references public.sites (id) on delete cascade,
+  site_id uuid not null references public.metaadz_sites (id) on delete cascade,
   name text not null,
   kind text not null check (kind in ('pause_no_purchases', 'pause_high_cpa', 'scale_winner', 'season_end_pause')),
   scope_level text not null default 'ad' check (scope_level in ('ad', 'adset', 'campaign')),
@@ -382,15 +382,15 @@ create table public.automation_rules (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
-create index automation_rules_owner_idx on public.automation_rules (owner_id, site_id);
-create trigger automation_rules_updated before update on public.automation_rules
-  for each row execute function public.set_updated_at();
+create index metaadz_automation_rules_owner_idx on public.metaadz_automation_rules (owner_id, site_id);
+create trigger automation_rules_updated before update on public.metaadz_automation_rules
+  for each row execute function public.metaadz_set_updated_at();
 
-create table public.automation_actions (
+create table public.metaadz_automation_actions (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users (id) on delete cascade,
-  site_id uuid not null references public.sites (id) on delete cascade,
-  rule_id uuid references public.automation_rules (id) on delete set null,
+  site_id uuid not null references public.metaadz_sites (id) on delete cascade,
+  rule_id uuid references public.metaadz_automation_rules (id) on delete set null,
   action text not null check (action in ('pause', 'activate', 'set_daily_budget')),
   object_level text not null,
   object_meta_id text not null,
@@ -408,18 +408,18 @@ create table public.automation_actions (
   decided_at timestamptz,
   executed_at timestamptz
 );
-create index automation_actions_owner_idx on public.automation_actions (owner_id, site_id, created_at desc);
+create index metaadz_automation_actions_owner_idx on public.metaadz_automation_actions (owner_id, site_id, created_at desc);
 -- Duplicate-action lock: at most one open action per object.
-create unique index automation_actions_open_uidx on public.automation_actions (object_meta_id)
+create unique index metaadz_automation_actions_open_uidx on public.metaadz_automation_actions (object_meta_id)
   where status in ('recommended', 'pending_approval', 'approved', 'executing');
 
 -- ---------------------------------------------------------------------------
--- Audit log + alerts
+-- Audit log + metaadz_alerts
 -- ---------------------------------------------------------------------------
-create table public.audit_log (
+create table public.metaadz_audit_log (
   id bigserial primary key,
   owner_id uuid not null references auth.users (id) on delete cascade,
-  site_id uuid references public.sites (id) on delete set null,
+  site_id uuid references public.metaadz_sites (id) on delete set null,
   actor text not null,
   route text not null,
   action text not null,
@@ -427,12 +427,12 @@ create table public.audit_log (
   detail jsonb,
   created_at timestamptz not null default now()
 );
-create index audit_log_owner_idx on public.audit_log (owner_id, created_at desc);
+create index metaadz_audit_log_owner_idx on public.metaadz_audit_log (owner_id, created_at desc);
 
-create table public.alerts (
+create table public.metaadz_alerts (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references auth.users (id) on delete cascade,
-  site_id uuid references public.sites (id) on delete cascade,
+  site_id uuid references public.metaadz_sites (id) on delete cascade,
   severity text not null default 'info' check (severity in ('info', 'warning', 'critical')),
   kind text not null,
   title text not null,
@@ -441,15 +441,15 @@ create table public.alerts (
   acknowledged_at timestamptz,
   created_at timestamptz not null default now()
 );
-create index alerts_owner_idx on public.alerts (owner_id, created_at desc);
-create unique index alerts_dedupe_uidx on public.alerts (owner_id, dedupe_key)
+create index metaadz_alerts_owner_idx on public.metaadz_alerts (owner_id, created_at desc);
+create unique index metaadz_alerts_dedupe_uidx on public.metaadz_alerts (owner_id, dedupe_key)
   where dedupe_key is not null and acknowledged_at is null;
 
 -- Short-lived OAuth state (Meta login)
-create table public.oauth_states (
+create table public.metaadz_oauth_states (
   state text primary key,
   owner_id uuid not null references auth.users (id) on delete cascade,
-  site_id uuid not null references public.sites (id) on delete cascade,
+  site_id uuid not null references public.metaadz_sites (id) on delete cascade,
   created_at timestamptz not null default now(),
   expires_at timestamptz not null default now() + interval '15 minutes'
 );
@@ -461,9 +461,9 @@ do $$
 declare t text;
 begin
   foreach t in array array[
-    'owner_settings', 'sites', 'connected_assets', 'visitor_attribution', 'stripe_events',
-    'payments', 'payment_adjustments', 'meta_events', 'meta_objects', 'insights_daily', 'sync_runs',
-    'creative_drafts', 'ad_drafts', 'automation_rules', 'automation_actions', 'audit_log', 'alerts'
+    'metaadz_owner_settings', 'metaadz_sites', 'metaadz_connected_assets', 'metaadz_visitor_attribution', 'metaadz_stripe_events',
+    'metaadz_payments', 'metaadz_payment_adjustments', 'metaadz_meta_events', 'metaadz_meta_objects', 'metaadz_insights_daily', 'metaadz_sync_runs',
+    'metaadz_creative_drafts', 'metaadz_ad_drafts', 'metaadz_automation_rules', 'metaadz_automation_actions', 'metaadz_audit_log', 'metaadz_alerts'
   ] loop
     execute format('alter table public.%I enable row level security', t);
     execute format(
@@ -474,26 +474,26 @@ end $$;
 
 -- Writes from clients are limited to settings-like tables; everything else is written by the
 -- backend with the service role after validation + audit logging.
-create policy owner_settings_owner_write on public.owner_settings for all to authenticated
+create policy owner_settings_owner_write on public.metaadz_owner_settings for all to authenticated
   using (owner_id = (select auth.uid())) with check (owner_id = (select auth.uid()));
 
-alter table public.asset_secrets enable row level security;   -- no policies: service role only
-alter table public.oauth_states enable row level security;    -- no policies: service role only
+alter table public.metaadz_asset_secrets enable row level security;   -- no policies: service role only
+alter table public.metaadz_oauth_states enable row level security;    -- no policies: service role only
 
 -- ---------------------------------------------------------------------------
 -- Retention: purge personal attribution data past the owner's retention window.
 -- ---------------------------------------------------------------------------
-create or replace function public.purge_expired_attribution() returns int
+create or replace function public.metaadz_purge_expired_attribution() returns int
 language plpgsql security definer set search_path = public as $$
 declare n int;
 begin
-  delete from public.visitor_attribution va
-  using public.owner_settings os
+  delete from public.metaadz_visitor_attribution va
+  using public.metaadz_owner_settings os
   where os.owner_id = va.owner_id
     and va.last_touch_at < now() - make_interval(days => os.data_retention_days)
-    and not exists (select 1 from public.payments p where p.attribution_id = va.id);
+    and not exists (select 1 from public.metaadz_payments p where p.attribution_id = va.id);
   get diagnostics n = row_count;
-  delete from public.oauth_states where expires_at < now();
+  delete from public.metaadz_oauth_states where expires_at < now();
   return n;
 end $$;
-revoke all on function public.purge_expired_attribution() from public, anon, authenticated;
+revoke all on function public.metaadz_purge_expired_attribution() from public, anon, authenticated;

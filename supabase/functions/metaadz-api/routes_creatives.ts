@@ -39,7 +39,7 @@ export function registerCreativeRoutes(r: Router): void {
   r.add("GET", "/creatives", async (c) => {
     const site = await c.site();
     const status = c.url.searchParams.get("status");
-    let q = c.db.from("creative_drafts").select("*").eq("site_id", site.id).order("created_at", { ascending: false }).limit(200);
+    let q = c.db.from("metaadz_creative_drafts").select("*").eq("site_id", site.id).order("created_at", { ascending: false }).limit(200);
     q = status ? q.eq("status", status) : q.neq("status", "archived");
     return must(await q, "loading creatives");
   });
@@ -49,39 +49,39 @@ export function registerCreativeRoutes(r: Router): void {
     const f = creativeFields(c.body, false);
     f.call_to_action ??= "LEARN_MORE";
     const lint = lintCreative(f as CreativeInput, site.brand_profile as BrandProfile);
-    const row = must(await c.db.from("creative_drafts").insert({ owner_id: c.userId, site_id: site.id, source: "manual", ...f, lint }).select("*").single(), "saving creative");
+    const row = must(await c.db.from("metaadz_creative_drafts").insert({ owner_id: c.userId, site_id: site.id, source: "manual", ...f, lint }).select("*").single(), "saving creative");
     await audit(c.db, { owner_id: c.userId, site_id: site.id, actor: c.actor, route: "POST /creatives", action: "create_creative", target: (row as AnyObj).id });
     return row;
   });
 
   r.add("PATCH", "/creatives/:id", async (c) => {
     const site = await c.site();
-    const existing = must(await c.db.from("creative_drafts").select("*").eq("id", c.params.id).eq("site_id", site.id).maybeSingle(), "loading creative") as AnyObj | null;
+    const existing = must(await c.db.from("metaadz_creative_drafts").select("*").eq("id", c.params.id).eq("site_id", site.id).maybeSingle(), "loading creative") as AnyObj | null;
     if (!existing) throw new HttpError(404, "not_found", "Creative not found.");
     const f = creativeFields(c.body, true);
     const merged = { ...existing, ...f };
     const lint = lintCreative(merged as CreativeInput, site.brand_profile as BrandProfile);
     // Any copy change sends an approved creative back to draft for re-approval.
     const status = Object.keys(f).length > 0 && existing.status === "approved" ? "draft" : existing.status;
-    const row = must(await c.db.from("creative_drafts").update({ ...f, lint, status, approved_at: status === "draft" ? null : existing.approved_at }).eq("id", existing.id).select("*").single(), "saving creative");
+    const row = must(await c.db.from("metaadz_creative_drafts").update({ ...f, lint, status, approved_at: status === "draft" ? null : existing.approved_at }).eq("id", existing.id).select("*").single(), "saving creative");
     await audit(c.db, { owner_id: c.userId, site_id: site.id, actor: c.actor, route: "PATCH /creatives/:id", action: "edit_creative", target: existing.id, detail: Object.keys(f) });
     return row;
   });
 
   r.add("POST", "/creatives/:id/approve", async (c) => {
     const site = await c.site();
-    const existing = must(await c.db.from("creative_drafts").select("*").eq("id", c.params.id).eq("site_id", site.id).maybeSingle(), "loading creative") as AnyObj | null;
+    const existing = must(await c.db.from("metaadz_creative_drafts").select("*").eq("id", c.params.id).eq("site_id", site.id).maybeSingle(), "loading creative") as AnyObj | null;
     if (!existing) throw new HttpError(404, "not_found", "Creative not found.");
     const lint = lintCreative(existing as CreativeInput, site.brand_profile as BrandProfile);
     if (lint.some((i) => i.severity === "error")) throw new HttpError(422, "lint_errors", "Fix the errors before approving.");
-    const row = must(await c.db.from("creative_drafts").update({ status: "approved", approved_at: new Date().toISOString(), lint }).eq("id", existing.id).select("*").single(), "approving creative");
+    const row = must(await c.db.from("metaadz_creative_drafts").update({ status: "approved", approved_at: new Date().toISOString(), lint }).eq("id", existing.id).select("*").single(), "approving creative");
     await audit(c.db, { owner_id: c.userId, site_id: site.id, actor: c.actor, route: "POST /creatives/:id/approve", action: "approve_creative", target: existing.id });
     return row;
   });
 
   r.add("DELETE", "/creatives/:id", async (c) => {
     const site = await c.site();
-    must(await c.db.from("creative_drafts").update({ status: "archived" }).eq("id", c.params.id).eq("site_id", site.id), "archiving creative");
+    must(await c.db.from("metaadz_creative_drafts").update({ status: "archived" }).eq("id", c.params.id).eq("site_id", site.id), "archiving creative");
     await audit(c.db, { owner_id: c.userId, site_id: site.id, actor: c.actor, route: "DELETE /creatives/:id", action: "archive_creative", target: c.params.id });
     return { ok: true };
   });
@@ -106,7 +106,7 @@ export function registerCreativeRoutes(r: Router): void {
       description: v.description || null, call_to_action: v.call_to_action, cta_label: v.cta_label || null, video_brief: v.video_brief || null,
       destination_url: destinationUrl, lint: v.lint,
     }));
-    const saved = rows.length ? must(await c.db.from("creative_drafts").insert(rows).select("*"), "saving AI drafts") : [];
+    const saved = rows.length ? must(await c.db.from("metaadz_creative_drafts").insert(rows).select("*"), "saving AI drafts") : [];
     await audit(c.db, { owner_id: c.userId, site_id: site.id, actor: c.actor, route: "POST /creatives/generate", action: "ai_generate", detail: { angle, count: rows.length } });
     return saved;
   });
@@ -138,7 +138,7 @@ export function registerCreativeRoutes(r: Router): void {
 
   r.add("GET", "/ads/drafts", async (c) => {
     const site = await c.site();
-    return must(await c.db.from("ad_drafts").select("*, creative_drafts(headline, primary_text, image_url, status)").eq("site_id", site.id).order("created_at", { ascending: false }).limit(200), "loading drafts");
+    return must(await c.db.from("metaadz_ad_drafts").select("*, creative_drafts:metaadz_creative_drafts(headline, primary_text, image_url, status)").eq("site_id", site.id).order("created_at", { ascending: false }).limit(200), "loading drafts");
   });
 
   r.add("POST", "/ads/drafts", async (c) => {
@@ -146,40 +146,40 @@ export function registerCreativeRoutes(r: Router): void {
     const f = draftFields(c.body);
     if (!f.name) throw new HttpError(400, "invalid_input", "name is required.");
     if (!f.end_time && site.season_end_date) f.end_time = `${site.season_end_date}T05:00:00Z`;
-    const row = must(await c.db.from("ad_drafts").insert({ owner_id: c.userId, site_id: site.id, ...f }).select("*").single(), "saving draft") as AnyObj;
+    const row = must(await c.db.from("metaadz_ad_drafts").insert({ owner_id: c.userId, site_id: site.id, ...f }).select("*").single(), "saving draft") as AnyObj;
     const validation = await validateDraft(c.db, site, await c.settings(), row);
-    const out = must(await c.db.from("ad_drafts").update({ validation }).eq("id", row.id).select("*").single(), "saving validation");
+    const out = must(await c.db.from("metaadz_ad_drafts").update({ validation }).eq("id", row.id).select("*").single(), "saving validation");
     await audit(c.db, { owner_id: c.userId, site_id: site.id, actor: c.actor, route: "POST /ads/drafts", action: "create_ad_draft", target: row.id });
     return out;
   });
 
   r.add("PATCH", "/ads/drafts/:id", async (c) => {
     const site = await c.site();
-    const existing = must(await c.db.from("ad_drafts").select("*").eq("id", c.params.id).eq("site_id", site.id).maybeSingle(), "loading draft") as AnyObj | null;
+    const existing = must(await c.db.from("metaadz_ad_drafts").select("*").eq("id", c.params.id).eq("site_id", site.id).maybeSingle(), "loading draft") as AnyObj | null;
     if (!existing) throw new HttpError(404, "not_found", "Draft not found.");
     if (["publishing", "published_paused"].includes(existing.status)) throw new HttpError(409, "locked", "Published drafts can't be edited; change the live objects instead.");
     const f = draftFields(c.body);
     const merged = { ...existing, ...f };
     const validation = await validateDraft(c.db, site, await c.settings(), merged);
-    const out = must(await c.db.from("ad_drafts").update({ ...f, validation, status: "draft" }).eq("id", existing.id).select("*").single(), "saving draft");
+    const out = must(await c.db.from("metaadz_ad_drafts").update({ ...f, validation, status: "draft" }).eq("id", existing.id).select("*").single(), "saving draft");
     await audit(c.db, { owner_id: c.userId, site_id: site.id, actor: c.actor, route: "PATCH /ads/drafts/:id", action: "edit_ad_draft", target: existing.id });
     return out;
   });
 
   r.add("POST", "/ads/drafts/:id/validate", async (c) => {
     const site = await c.site();
-    const d = must(await c.db.from("ad_drafts").select("*").eq("id", c.params.id).eq("site_id", site.id).maybeSingle(), "loading draft") as AnyObj | null;
+    const d = must(await c.db.from("metaadz_ad_drafts").select("*").eq("id", c.params.id).eq("site_id", site.id).maybeSingle(), "loading draft") as AnyObj | null;
     if (!d) throw new HttpError(404, "not_found", "Draft not found.");
     const validation = await validateDraft(c.db, site, await c.settings(), d);
     const ok = !validation.some((i) => i.severity === "error");
-    return must(await c.db.from("ad_drafts").update({ validation, status: ok && d.status === "draft" ? "validated" : d.status }).eq("id", d.id).select("*").single(), "saving validation");
+    return must(await c.db.from("metaadz_ad_drafts").update({ validation, status: ok && d.status === "draft" ? "validated" : d.status }).eq("id", d.id).select("*").single(), "saving validation");
   });
 
   r.add("POST", "/ads/drafts/:id/publish", async (c) => {
     const site = await c.site();
-    const d = must(await c.db.from("ad_drafts").select("creative_id").eq("id", c.params.id).eq("site_id", site.id).maybeSingle(), "loading draft") as AnyObj | null;
+    const d = must(await c.db.from("metaadz_ad_drafts").select("creative_id").eq("id", c.params.id).eq("site_id", site.id).maybeSingle(), "loading draft") as AnyObj | null;
     if (!d) throw new HttpError(404, "not_found", "Draft not found.");
-    const creative = d.creative_id ? must(await c.db.from("creative_drafts").select("status").eq("id", d.creative_id).maybeSingle(), "loading creative") as AnyObj | null : null;
+    const creative = d.creative_id ? must(await c.db.from("metaadz_creative_drafts").select("status").eq("id", d.creative_id).maybeSingle(), "loading creative") as AnyObj | null : null;
     if (creative?.status !== "approved") throw new HttpError(422, "creative_not_approved", "Approve the creative before publishing (first-time review).");
     return publishDraft(c.db, site, await c.settings(), c.params.id, c.actor);
   });

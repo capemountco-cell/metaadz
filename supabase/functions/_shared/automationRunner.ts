@@ -16,14 +16,14 @@ function isoDay(offsetDays: number): string {
 
 export async function evaluateSite(db: Db, site: Site, actor = "automation"): Promise<AnyObj> {
   const settings = await ownerSettings(db, site.owner_id);
-  const rules = must(await db.from("automation_rules").select("*").eq("site_id", site.id), "loading rules") as Rule[];
-  const run = must(await db.from("sync_runs").insert({ owner_id: site.owner_id, site_id: site.id, kind: "automation" }).select("id").single(), "starting run") as { id: string };
+  const rules = must(await db.from("metaadz_automation_rules").select("*").eq("site_id", site.id), "loading rules") as Rule[];
+  const run = must(await db.from("metaadz_sync_runs").insert({ owner_id: site.owner_id, site_id: site.id, kind: "automation" }).select("id").single(), "starting run") as { id: string };
 
   // Window: last 14 days (rules use first_delivery_date + their own minimums inside it).
   const from = isoDay(-13), to = isoDay(0);
   const rollup = await objectRollup(db, site, from, to);
   const { summary } = await buildSummary(db, site, isoDay(-6), to);
-  const objects = must(await db.from("meta_objects").select("meta_id, level, name, status, daily_budget_cents").eq("site_id", site.id), "loading objects") as AnyObj[];
+  const objects = must(await db.from("metaadz_meta_objects").select("meta_id, level, name, status, daily_budget_cents").eq("site_id", site.id), "loading objects") as AnyObj[];
   const states: ObjectState[] = objects.map((o) => {
     const m = rollup.get(o.meta_id);
     return {
@@ -32,10 +32,10 @@ export async function evaluateSite(db: Db, site: Site, actor = "automation"): Pr
       meta_purchases: m?.meta_purchases ?? 0, first_delivery_date: m?.first_delivery_date ?? null, days_with_delivery: m?.days_with_delivery ?? 0,
     };
   });
-  const lastSync = must(await db.from("insights_daily").select("fetched_at").eq("site_id", site.id).order("fetched_at", { ascending: false }).limit(1).maybeSingle(), "loading freshness") as { fetched_at: string } | null;
-  const recent = must(await db.from("automation_actions").select("object_meta_id, created_at, status").eq("site_id", site.id).gte("created_at", new Date(Date.now() - 30 * 86_400_000).toISOString()), "loading recent actions") as AnyObj[];
+  const lastSync = must(await db.from("metaadz_insights_daily").select("fetched_at").eq("site_id", site.id).order("fetched_at", { ascending: false }).limit(1).maybeSingle(), "loading freshness") as { fetched_at: string } | null;
+  const recent = must(await db.from("metaadz_automation_actions").select("object_meta_id, created_at, status").eq("site_id", site.id).gte("created_at", new Date(Date.now() - 30 * 86_400_000).toISOString()), "loading recent actions") as AnyObj[];
   const startOfDay = `${isoDay(0)}T00:00:00Z`;
-  const actionsToday = must(await db.from("automation_actions").select("id", { count: "exact", head: false }).eq("owner_id", site.owner_id).gte("created_at", startOfDay).in("status", ["approved", "executing", "executed", "pending_approval"]), "counting actions") as AnyObj[];
+  const actionsToday = must(await db.from("metaadz_automation_actions").select("id", { count: "exact", head: false }).eq("owner_id", site.owner_id).gte("created_at", startOfDay).in("status", ["approved", "executing", "executed", "pending_approval"]), "counting actions") as AnyObj[];
   const activeBudget = states.filter((s) => s.status === "ACTIVE" && s.level !== "ad" && s.daily_budget_cents).reduce((a, s) => a + (s.daily_budget_cents ?? 0), 0);
 
   const ctx: Context = {
@@ -57,7 +57,7 @@ export async function evaluateSite(db: Db, site: Site, actor = "automation"): Pr
 
   const created: AnyObj[] = [];
   for (const a of evaluation.actions) {
-    const ins = await db.from("automation_actions").insert({
+    const ins = await db.from("metaadz_automation_actions").insert({
       owner_id: site.owner_id, site_id: site.id, rule_id: a.rule_id, action: a.action, object_level: a.object_level,
       object_meta_id: a.object_meta_id, object_name: a.object_name, before_value: a.before_value, after_value: a.after_value,
       evidence: a.evidence, reason: a.reason, actor, status: a.status,
@@ -77,29 +77,29 @@ export async function evaluateSite(db: Db, site: Site, actor = "automation"): Pr
       dedupe_key: `approval_needed:${site.id}`,
     });
   }
-  await db.from("sync_runs").update({ status: "ok", rows_written: created.length, finished_at: new Date().toISOString(), detail: evaluation.blocked }).eq("id", run.id);
+  await db.from("metaadz_sync_runs").update({ status: "ok", rows_written: created.length, finished_at: new Date().toISOString(), detail: evaluation.blocked }).eq("id", run.id);
   return { created, skipped: evaluation.skipped, blocked: evaluation.blocked };
 }
 
 export async function executeAction(db: Db, site: Site, action: AnyObj, actor: string): Promise<AnyObj> {
   const settings = await ownerSettings(db, site.owner_id);
   if (settings.kill_switch) {
-    await db.from("automation_actions").update({ status: "superseded", error: "Kill switch on" }).eq("id", action.id);
+    await db.from("metaadz_automation_actions").update({ status: "superseded", error: "Kill switch on" }).eq("id", action.id);
     throw new HttpError(409, "kill_switch", "Kill switch is on.");
   }
-  const claim = must(await db.from("automation_actions").update({ status: "executing" }).eq("id", action.id).in("status", ["approved", "pending_approval", "recommended"]).select("id"), "claiming action") as AnyObj[];
+  const claim = must(await db.from("metaadz_automation_actions").update({ status: "executing" }).eq("id", action.id).in("status", ["approved", "pending_approval", "recommended"]).select("id"), "claiming action") as AnyObj[];
   if (claim.length === 0) throw new HttpError(409, "action_not_open", "This action was already handled.");
   try {
     const change = action.action === "pause" ? { status: "PAUSED" as const }
       : action.action === "activate" ? { status: "ACTIVE" as const }
       : { daily_budget_cents: Number(action.after_value?.daily_budget_cents) };
     const result = await applyObjectChange(db, site, action.object_meta_id, change);
-    const updated = must(await db.from("automation_actions").update({ status: "executed", result, executed_at: new Date().toISOString() }).eq("id", action.id).select("*").single(), "saving result") as AnyObj;
+    const updated = must(await db.from("metaadz_automation_actions").update({ status: "executed", result, executed_at: new Date().toISOString() }).eq("id", action.id).select("*").single(), "saving result") as AnyObj;
     await audit(db, { owner_id: site.owner_id, site_id: site.id, actor, route: "automation.execute", action: action.action, target: action.object_meta_id, detail: { before: action.before_value, after: action.after_value, evidence: action.evidence } });
     return updated;
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    await db.from("automation_actions").update({ status: "failed", error: msg }).eq("id", action.id);
+    await db.from("metaadz_automation_actions").update({ status: "failed", error: msg }).eq("id", action.id);
     if (settings.notify_on_failed_actions) {
       await raiseAlert(db, { owner_id: site.owner_id, site_id: site.id, severity: "critical", kind: "action_failed", title: `Couldn't ${action.action.replace("_", " ")} ${action.object_name ?? action.object_meta_id}`, body: msg });
     }
@@ -112,7 +112,7 @@ export async function rollbackAction(db: Db, site: Site, action: AnyObj, actor: 
   const before = action.before_value ?? {};
   const change = before.status ? { status: before.status as "ACTIVE" | "PAUSED" } : { daily_budget_cents: Number(before.daily_budget_cents) };
   const result = await applyObjectChange(db, site, action.object_meta_id, change);
-  const updated = must(await db.from("automation_actions").update({ status: "rolled_back", result: { ...action.result, rollback: result } }).eq("id", action.id).select("*").single(), "saving rollback") as AnyObj;
+  const updated = must(await db.from("metaadz_automation_actions").update({ status: "rolled_back", result: { ...action.result, rollback: result } }).eq("id", action.id).select("*").single(), "saving rollback") as AnyObj;
   await audit(db, { owner_id: site.owner_id, site_id: site.id, actor, route: "POST /automation/actions/:id/rollback", action: "rollback", target: action.object_meta_id, detail: { restored: before } });
   return updated;
 }

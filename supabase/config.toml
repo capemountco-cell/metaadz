@@ -15,19 +15,19 @@ site_url = "metaadz://auth-callback"
 additional_redirect_urls = ["metaadz://auth-callback"]
 
 # All functions verify auth themselves:
-#  - api:            validates the user's Supabase JWT on every route (except the Meta OAuth redirect,
+#  - metaadz-api:            validates the user's Supabase JWT on every route (except the Meta OAuth redirect,
 #                    which is validated by a single-use state token)
-#  - stripe-webhook: Stripe-Signature HMAC
-#  - track:          public site key + origin allow-list (write-only, no data returned)
-#  - cron:           x-cron-secret header
-[functions.api]
+#  - metaadz-stripe-webhook: Stripe-Signature HMAC
+#  - metaadz-track:          public site key + origin allow-list (write-only, no data returned)
+#  - metaadz-cron:           x-cron-secret header
+[functions.metaadz-api]
 verify_jwt = false
 
-[functions.stripe-webhook]
+[functions.metaadz-stripe-webhook]
 verify_jwt = false
 
-[functions.track]
+[functions.metaadz-track]
 verify_jwt = false
 
-[functions.cron]
+[functions.metaadz-cron]
 verify_jwt = false

@@ -13,7 +13,7 @@ public struct ServerConfig: Codable, Hashable, Sendable {
     }
 
     public var functionsURL: URL { supabaseURL.appendingPathComponent("functions/v1") }
-    public var apiURL: URL { functionsURL.appendingPathComponent("api") }
+    public var apiURL: URL { functionsURL.appendingPathComponent("metaadz-api") }
     public var authURL: URL { supabaseURL.appendingPathComponent("auth/v1") }
 
     private static let defaultsKey = "metaadz.serverConfig"

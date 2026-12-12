@@ -133,7 +133,7 @@ struct TrackerView: View {
     @State private var info: ConnectionsResponse?
 
     var snippet: String {
-        let endpoint = info?.tracker.endpoint ?? "https://<project-ref>.supabase.co/functions/v1/track"
+        let endpoint = info?.tracker.endpoint ?? "https://<project-ref>.supabase.co/functions/v1/metaadz-track"
         return """
         <script async src="https://\(site.domain)/metaadz-tracker.js"
                 data-site-key="\(site.publicKey)"

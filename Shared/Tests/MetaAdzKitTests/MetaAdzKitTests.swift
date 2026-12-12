@@ -72,7 +72,7 @@ final class DecodingTests: XCTestCase {
         XCTAssertNil(ServerConfig.parse(urlString: "http://x.supabase.co", key: String(repeating: "a", count: 40)))
         XCTAssertNil(ServerConfig.parse(urlString: "https://x.supabase.co", key: "short"))
         let ok = ServerConfig.parse(urlString: "https://abc.supabase.co/", key: "sb_publishable_" + String(repeating: "a", count: 30))
-        XCTAssertEqual(ok?.apiURL.absoluteString, "https://abc.supabase.co/functions/v1/api")
+        XCTAssertEqual(ok?.apiURL.absoluteString, "https://abc.supabase.co/functions/v1/metaadz-api")
     }
 
     func testAPIErrorMapping() {

@@ -1,4 +1,4 @@
-// POST /functions/v1/track  — first-party attribution beacon from the website tracker.
+// POST /functions/v1/metaadz-track  — first-party attribution beacon from the website tracker.
 // Body: { site_key, anonymous_id, fbp?, fbc?, fbclid?, utm_*?, landing_url?, referrer_url?, consent?, user_id? }
 // Returns { attribution_id } so the site's server can pass it into Stripe Checkout metadata.
 // Public, write-only, origin-restricted. Stores no email or name.
@@ -41,7 +41,7 @@ Deno.serve(async (req) => {
   if (!siteKey || !anon || !ID.test(anon)) return new Response("bad request", { status: 400 });
 
   const db = adminClient();
-  const { data: site } = await db.from("sites").select("id, owner_id, domain, allowed_origins").eq("public_key", siteKey).maybeSingle();
+  const { data: site } = await db.from("metaadz_sites").select("id, owner_id, domain, allowed_origins").eq("public_key", siteKey).maybeSingle();
   if (!site) return new Response("unknown site", { status: 404 });
   const allowed = siteOrigins(site.domain, site.allowed_origins ?? []);
   const headers = { "Content-Type": "application/json", ...corsHeaders(origin, allowed) };
@@ -63,10 +63,10 @@ Deno.serve(async (req) => {
   const ua = clip(req.headers.get("user-agent"), 500);
   const now = new Date().toISOString();
 
-  const { data: existing } = await db.from("visitor_attribution").select("*").eq("site_id", site.id).eq("anonymous_id", anon).maybeSingle();
+  const { data: existing } = await db.from("metaadz_visitor_attribution").select("*").eq("site_id", site.id).eq("anonymous_id", anon).maybeSingle();
   let id: string;
   if (!existing) {
-    const { data, error } = await db.from("visitor_attribution").insert({
+    const { data, error } = await db.from("metaadz_visitor_attribution").insert({
       owner_id: site.owner_id, site_id: site.id, anonymous_id: anon, user_id: clip(b.user_id, 200),
       fbp, fbc, fbclid, ...utm, meta_campaign_id: ids.campaignId ?? null, meta_adset_id: ids.adsetId ?? null, meta_ad_id: ids.adId ?? null,
       landing_url: clip(b.landing_url, 2000), referrer_url: clip(b.referrer_url, 2000), client_user_agent: ua, client_ip_address: ip,
@@ -100,7 +100,7 @@ Deno.serve(async (req) => {
     }
     const uid = clip(b.user_id, 200);
     if (uid) patch.user_id = uid;
-    await db.from("visitor_attribution").update(patch).eq("id", existing.id);
+    await db.from("metaadz_visitor_attribution").update(patch).eq("id", existing.id);
     id = existing.id;
   }
   return new Response(JSON.stringify({ attribution_id: id }), { status: 200, headers });

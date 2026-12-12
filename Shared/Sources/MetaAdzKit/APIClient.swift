@@ -1,6 +1,6 @@
 import Foundation
 
-/// Client for the MetaAdz backend (`/functions/v1/api`). Every request carries the user's Supabase JWT;
+/// Client for the MetaAdz backend (`/functions/v1/metaadz-api`). Every request carries the user's Supabase JWT;
 /// the server authorizes site ownership. The app never talks to Stripe or Meta directly.
 public final class APIClient: Sendable {
     public let config: ServerConfig

@@ -47,8 +47,8 @@ export function registerReportingRoutes(r: Router): void {
     const from = dateParam(c.url, "from", iso(-6));
     const to = dateParam(c.url, "to", iso(0));
     const { summary, series } = await buildSummary(c.db, site, from, to);
-    const lastObjects = must(await c.db.from("sync_runs").select("finished_at, status, detail").eq("site_id", site.id).eq("kind", "objects").order("started_at", { ascending: false }).limit(1).maybeSingle(), "loading sync status");
-    const lastInsights = must(await c.db.from("sync_runs").select("finished_at, status, detail").eq("site_id", site.id).eq("kind", "insights").order("started_at", { ascending: false }).limit(1).maybeSingle(), "loading sync status");
+    const lastObjects = must(await c.db.from("metaadz_sync_runs").select("finished_at, status, detail").eq("site_id", site.id).eq("kind", "objects").order("started_at", { ascending: false }).limit(1).maybeSingle(), "loading sync status");
+    const lastInsights = must(await c.db.from("metaadz_sync_runs").select("finished_at, status, detail").eq("site_id", site.id).eq("kind", "insights").order("started_at", { ascending: false }).limit(1).maybeSingle(), "loading sync status");
     const settings = await c.settings();
     const stale = !summary.freshness.insights_fetched_at ||
       Date.now() - Date.parse(summary.freshness.insights_fetched_at) > settings.stale_insights_hours * 3_600_000;
@@ -63,7 +63,7 @@ export function registerReportingRoutes(r: Router): void {
     const site = await c.site();
     const from = dateParam(c.url, "from", iso(-6));
     const to = dateParam(c.url, "to", iso(0));
-    const objects = must(await c.db.from("meta_objects").select("*").eq("site_id", site.id).order("name"), "loading campaigns") as AnyObj[];
+    const objects = must(await c.db.from("metaadz_meta_objects").select("*").eq("site_id", site.id).order("name"), "loading campaigns") as AnyObj[];
     const metrics = await objectRollup(c.db, site, from, to);
     const withM = (o: AnyObj) => ({
       meta_id: o.meta_id, level: o.level, name: o.name, status: o.status, effective_status: o.effective_status, objective: o.objective,
@@ -79,7 +79,7 @@ export function registerReportingRoutes(r: Router): void {
         children: ads.filter((a) => a.parent_meta_id === s.meta_id).map(withM),
       })),
     }));
-    const fetched = must(await c.db.from("insights_daily").select("fetched_at").eq("site_id", site.id).order("fetched_at", { ascending: false }).limit(1).maybeSingle(), "loading freshness") as AnyObj | null;
+    const fetched = must(await c.db.from("metaadz_insights_daily").select("fetched_at").eq("site_id", site.id).order("fetched_at", { ascending: false }).limit(1).maybeSingle(), "loading freshness") as AnyObj | null;
     return { from, to, currency: site.currency, insights_fetched_at: fetched?.fetched_at ?? null, campaigns };
   });
 
@@ -87,17 +87,17 @@ export function registerReportingRoutes(r: Router): void {
     const site = await c.site();
     const from = dateParam(c.url, "from", iso(-13));
     const to = dateParam(c.url, "to", iso(0));
-    const obj = must(await c.db.from("meta_objects").select("*").eq("site_id", site.id).eq("meta_id", c.params.metaId).maybeSingle(), "loading object") as AnyObj | null;
+    const obj = must(await c.db.from("metaadz_meta_objects").select("*").eq("site_id", site.id).eq("meta_id", c.params.metaId).maybeSingle(), "loading object") as AnyObj | null;
     if (!obj) throw new HttpError(404, "not_found", "Not found. Try syncing.");
     const col = obj.level === "ad" ? "ad_id" : obj.level === "adset" ? "adset_id" : "campaign_id";
-    const daily = must(await c.db.from("insights_daily").select("date, spend_cents, impressions, clicks, link_clicks, meta_purchases, meta_purchase_value_cents, fetched_at").eq("site_id", site.id).eq(col, obj.meta_id).gte("date", from).lte("date", to).order("date"), "loading daily");
+    const daily = must(await c.db.from("metaadz_insights_daily").select("date, spend_cents, impressions, clicks, link_clicks, meta_purchases, meta_purchase_value_cents, fetched_at").eq("site_id", site.id).eq(col, obj.meta_id).gte("date", from).lte("date", to).order("date"), "loading daily");
     const payCol = obj.level === "campaign" ? "meta_campaign_id" : "meta_ad_id";
     let conversions: AnyObj[] = [];
     if (obj.level !== "adset") {
-      conversions = must(await c.db.from("payments").select("id, kind, amount_cents, currency, paid_at, status, refunded_cents").eq("site_id", site.id).eq(payCol, obj.meta_id).order("paid_at", { ascending: false }).limit(100), "loading conversions") as AnyObj[];
+      conversions = must(await c.db.from("metaadz_payments").select("id, kind, amount_cents, currency, paid_at, status, refunded_cents").eq("site_id", site.id).eq(payCol, obj.meta_id).order("paid_at", { ascending: false }).limit(100), "loading conversions") as AnyObj[];
     } else {
-      const childAds = must(await c.db.from("meta_objects").select("meta_id").eq("site_id", site.id).eq("parent_meta_id", obj.meta_id), "loading ads") as AnyObj[];
-      if (childAds.length) conversions = must(await c.db.from("payments").select("id, kind, amount_cents, currency, paid_at, status, refunded_cents").eq("site_id", site.id).in("meta_ad_id", childAds.map((a) => a.meta_id)).order("paid_at", { ascending: false }).limit(100), "loading conversions") as AnyObj[];
+      const childAds = must(await c.db.from("metaadz_meta_objects").select("meta_id").eq("site_id", site.id).eq("parent_meta_id", obj.meta_id), "loading ads") as AnyObj[];
+      if (childAds.length) conversions = must(await c.db.from("metaadz_payments").select("id, kind, amount_cents, currency, paid_at, status, refunded_cents").eq("site_id", site.id).in("meta_ad_id", childAds.map((a) => a.meta_id)).order("paid_at", { ascending: false }).limit(100), "loading conversions") as AnyObj[];
     }
     const metrics = (await objectRollup(c.db, site, from, to)).get(obj.meta_id) ?? emptyMetrics(obj.meta_id, obj.level);
 
@@ -122,7 +122,7 @@ export function registerReportingRoutes(r: Router): void {
     const site = await c.site();
     const from = dateParam(c.url, "from", iso(-6));
     const to = dateParam(c.url, "to", iso(0));
-    return must(await c.db.from("insights_daily").select("*").eq("site_id", site.id).gte("date", from).lte("date", to).order("date").limit(10000), "loading insights");
+    return must(await c.db.from("metaadz_insights_daily").select("*").eq("site_id", site.id).gte("date", from).lte("date", to).order("date").limit(10000), "loading insights");
   });
 
   r.add("POST", "/sync", async (c) => {
@@ -141,8 +141,8 @@ export function registerReportingRoutes(r: Router): void {
   r.add("GET", "/conversions", async (c) => {
     const site = await c.site();
     const limit = Math.min(Number(c.url.searchParams.get("limit") ?? 50), 200);
-    let q = c.db.from("payments")
-      .select("id, ledger_key, kind, amount_cents, currency, paid_at, status, refunded_cents, disputed_cents, is_acquisition, livemode, stripe_checkout_session_id, stripe_invoice_id, stripe_subscription_id, meta_ad_id, meta_campaign_id, event_source_url, visitor_attribution(fbp, fbc, utm_source, utm_campaign, utm_content, consent_state, first_touch_at), meta_events(id, event_id, event_name, status, attempts, error, sent_at, test_event_code), payment_adjustments(kind, amount_cents, occurred_at)")
+    let q = c.db.from("metaadz_payments")
+      .select("id, ledger_key, kind, amount_cents, currency, paid_at, status, refunded_cents, disputed_cents, is_acquisition, livemode, stripe_checkout_session_id, stripe_invoice_id, stripe_subscription_id, meta_ad_id, meta_campaign_id, event_source_url, visitor_attribution:metaadz_visitor_attribution(fbp, fbc, utm_source, utm_campaign, utm_content, consent_state, first_touch_at), meta_events:metaadz_meta_events(id, event_id, event_name, status, attempts, error, sent_at, test_event_code), payment_adjustments:metaadz_payment_adjustments(kind, amount_cents, occurred_at)")
       .eq("site_id", site.id).order("paid_at", { ascending: false }).limit(limit);
     const before = c.url.searchParams.get("before");
     if (before) q = q.lt("paid_at", before);
@@ -159,10 +159,10 @@ export function registerReportingRoutes(r: Router): void {
 
   r.add("POST", "/conversions/:paymentId/resend", async (c) => {
     const site = await c.site();
-    const ev = must(await c.db.from("meta_events").select("id, status").eq("site_id", site.id).eq("payment_id", c.params.paymentId).maybeSingle(), "loading event") as AnyObj | null;
+    const ev = must(await c.db.from("metaadz_meta_events").select("id, status").eq("site_id", site.id).eq("payment_id", c.params.paymentId).maybeSingle(), "loading event") as AnyObj | null;
     if (!ev) throw new HttpError(404, "not_found", "No Meta event for this payment (it may not count as a conversion under your definition).");
     if (ev.status === "sent") throw new HttpError(409, "already_sent", "Already delivered. Meta de-duplicates by event_id, so resending won't double count, but it isn't needed.");
-    must(await c.db.from("meta_events").update({ status: "queued", attempts: 0, next_attempt_at: new Date().toISOString(), error: null }).eq("id", ev.id), "requeueing");
+    must(await c.db.from("metaadz_meta_events").update({ status: "queued", attempts: 0, next_attempt_at: new Date().toISOString(), error: null }).eq("id", ev.id), "requeueing");
     const res = await sendMetaEvents(c.db, { eventIds: [ev.id] });
     await audit(c.db, { owner_id: c.userId, site_id: site.id, actor: c.actor, route: "POST /conversions/:id/resend", action: "capi_resend", target: c.params.paymentId, detail: res });
     return res;
@@ -171,12 +171,12 @@ export function registerReportingRoutes(r: Router): void {
   r.add("POST", "/conversions/test-event", async (c) => {
     const site = await c.site();
     if (!site.capi_test_event_code) throw new HttpError(422, "no_test_code", "Add the Test Events code from Meta Events Manager in Settings first.");
-    const ev = must(await c.db.from("meta_events").insert({
+    const ev = must(await c.db.from("metaadz_meta_events").insert({
       owner_id: site.owner_id, site_id: site.id, event_id: `test_${randomToken(8)}`, event_name: "Purchase",
       event_time: new Date().toISOString(), value_cents: 4990, currency: site.currency.toLowerCase(), status: "queued", test_event_code: site.capi_test_event_code,
     }).select("id").single(), "creating test event") as AnyObj;
     const res = await sendMetaEvents(c.db, { eventIds: [ev.id] });
-    const after = must(await c.db.from("meta_events").select("status, response, error").eq("id", ev.id).single(), "loading result");
+    const after = must(await c.db.from("metaadz_meta_events").select("status, response, error").eq("id", ev.id).single(), "loading result");
     await audit(c.db, { owner_id: c.userId, site_id: site.id, actor: c.actor, route: "POST /conversions/test-event", action: "capi_test_event", detail: res });
     return { ...res, event: after, hint: "Open Events Manager > Test events to confirm Meta received it." };
   });
@@ -192,7 +192,7 @@ export function registerReportingRoutes(r: Router): void {
       requireConfirm(c.body, "start spending on this object");
     }
     const result = await applyObjectChange(c.db, site, c.params.metaId, { status });
-    await c.db.from("automation_actions").insert({
+    await c.db.from("metaadz_automation_actions").insert({
       owner_id: site.owner_id, site_id: site.id, action: status === "ACTIVE" ? "activate" : "pause", object_level: "manual", object_meta_id: c.params.metaId,
       before_value: result.before, after_value: result.after, actor: c.actor, status: "executed", reason: "Manual change in app", executed_at: new Date().toISOString(),
     });
@@ -222,13 +222,13 @@ export function registerReportingRoutes(r: Router): void {
     const to = dateParam(c.url, "to", iso(0));
     let body: string;
     if (c.params.kind === "conversions.csv") {
-      const rows = must(await c.db.from("payments").select("paid_at, kind, amount_cents, currency, status, refunded_cents, is_acquisition, meta_campaign_id, meta_ad_id, stripe_checkout_session_id, stripe_invoice_id, livemode").eq("site_id", site.id).gte("paid_at", `${from}T00:00:00Z`).lte("paid_at", `${to}T23:59:59.999Z`).order("paid_at"), "exporting") as AnyObj[];
+      const rows = must(await c.db.from("metaadz_payments").select("paid_at, kind, amount_cents, currency, status, refunded_cents, is_acquisition, meta_campaign_id, meta_ad_id, stripe_checkout_session_id, stripe_invoice_id, livemode").eq("site_id", site.id).gte("paid_at", `${from}T00:00:00Z`).lte("paid_at", `${to}T23:59:59.999Z`).order("paid_at"), "exporting") as AnyObj[];
       body = csv(rows, ["paid_at", "kind", "amount_cents", "currency", "status", "refunded_cents", "is_acquisition", "meta_campaign_id", "meta_ad_id", "stripe_checkout_session_id", "stripe_invoice_id", "livemode"]);
     } else if (c.params.kind === "insights.csv") {
-      const rows = must(await c.db.from("insights_daily").select("date, campaign_id, adset_id, ad_id, spend_cents, impressions, clicks, link_clicks, meta_purchases, meta_purchase_value_cents, attribution_setting, fetched_at").eq("site_id", site.id).gte("date", from).lte("date", to).order("date"), "exporting") as AnyObj[];
+      const rows = must(await c.db.from("metaadz_insights_daily").select("date, campaign_id, adset_id, ad_id, spend_cents, impressions, clicks, link_clicks, meta_purchases, meta_purchase_value_cents, attribution_setting, fetched_at").eq("site_id", site.id).gte("date", from).lte("date", to).order("date"), "exporting") as AnyObj[];
       body = csv(rows, ["date", "campaign_id", "adset_id", "ad_id", "spend_cents", "impressions", "clicks", "link_clicks", "meta_purchases", "meta_purchase_value_cents", "attribution_setting", "fetched_at"]);
     } else if (c.params.kind === "actions.csv") {
-      const rows = must(await c.db.from("automation_actions").select("created_at, action, object_level, object_meta_id, object_name, status, actor, reason, before_value, after_value, error").eq("site_id", site.id).order("created_at"), "exporting") as AnyObj[];
+      const rows = must(await c.db.from("metaadz_automation_actions").select("created_at, action, object_level, object_meta_id, object_name, status, actor, reason, before_value, after_value, error").eq("site_id", site.id).order("created_at"), "exporting") as AnyObj[];
       body = csv(rows, ["created_at", "action", "object_level", "object_meta_id", "object_name", "status", "actor", "reason", "before_value", "after_value", "error"]);
     } else {
       throw new HttpError(404, "not_found", "Unknown export.");
