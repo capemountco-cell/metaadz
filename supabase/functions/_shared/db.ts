@@ -43,6 +43,8 @@ export interface Site {
   allowed_origins: string[];
   brand_profile: Record<string, unknown>;
   season_end_date: string | null;
+  targeting_policy?: Record<string, unknown> | null;
+  unit_economics?: Record<string, unknown> | null;
 }
 
 export async function siteForOwner(db: Db, ownerId: string, siteId: string): Promise<Site> {
@@ -66,6 +68,9 @@ export interface OwnerSettings {
   timezone: string;
   data_retention_days: number;
   notify_on_failed_actions: boolean;
+  boost_daily_budget_cap_cents?: number | null;
+  boost_from?: string | null;
+  boost_to?: string | null;
 }
 
 export async function ownerSettings(db: Db, ownerId: string): Promise<OwnerSettings> {

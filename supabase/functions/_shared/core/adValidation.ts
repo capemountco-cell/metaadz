@@ -1,5 +1,6 @@
 // Pre-publish validation for ad drafts. Pure.
 import { hasBlockingIssues, type LintIssue } from "./creativeLint.ts";
+import { checkTargeting, type Placements, type TargetingPolicy } from "./targeting.ts";
 
 export interface DraftForValidation {
   name: string;
@@ -8,6 +9,7 @@ export interface DraftForValidation {
   countries: string[];
   age_min: number;
   age_max: number;
+  placements?: Placements;
   existing_campaign_id?: string | null;
   existing_adset_id?: string | null;
   start_time?: string | null;
@@ -34,7 +36,7 @@ export function validateAdDraft(
   d: DraftForValidation,
   creativeIssues: LintIssue[] | null,
   assets: AssetsForValidation,
-  opts: { maxDailyBudgetCents?: number | null; now?: Date } = {},
+  opts: { maxDailyBudgetCents?: number | null; now?: Date; policy?: TargetingPolicy | null } = {},
 ): ValidationIssue[] {
   const out: ValidationIssue[] = [];
   const now = opts.now ?? new Date();
@@ -54,6 +56,7 @@ export function validateAdDraft(
     if (d.countries.length === 0) out.push({ severity: "error", code: "no_geo", message: "Pick at least one country." });
     if (d.age_min < 18 || d.age_max > 65 || d.age_min > d.age_max) out.push({ severity: "error", code: "age", message: "Age range must be within 18-65." });
   }
+  out.push(...checkTargeting(d, opts.policy));
   if (d.end_time && Date.parse(d.end_time) <= now.getTime()) out.push({ severity: "error", code: "end_past", message: "End time is in the past." });
   if (d.start_time && d.end_time && Date.parse(d.end_time) <= Date.parse(d.start_time)) out.push({ severity: "error", code: "end_before_start", message: "End time must be after start." });
   if (!d.end_time) out.push({ severity: "warning", code: "no_end", message: "No end date. Seasonal campaigns should end when the season does." });

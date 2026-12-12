@@ -2,6 +2,8 @@
 // Source: "Our Christmas Story - Marketing Copy Kit". The kit's "Notes before you run these" are
 // encoded as lint rules in OCS_BRAND_PROFILE so every draft is checked against them.
 import type { BrandProfile } from "./creativeLint.ts";
+import type { UnitEconomics } from "./economics.ts";
+import type { TargetingPolicy } from "./targeting.ts";
 
 export const OCS_DOMAIN = "ourchristmasstory.org";
 export const OCS_URL = "https://ourchristmasstory.org/";
@@ -133,6 +135,72 @@ export const OCS_SEED_CREATIVES: SeedCreative[] = [
   },
 ];
 
+/** Late-season angles added after reviewing competitor ads (patterns only, written in OCS's own
+ *  words): a clear order-by date, "it's not a parcel", "instead of another boring gift", far-away
+ *  family, and the people who say they want nothing. Every line sticks to the kit's facts. */
+OCS_SEED_CREATIVES.push(
+  {
+    angle: "deadline",
+    headline: "Order by Dec 24. Ready for Christmas.",
+    primary_text:
+      "Still time. Order by December 24 and your family's Christmas movie is ready for Christmas, usually within a day of approving the script. Preview your characters free first, no card needed. From $49.90, with a 14-day money-back guarantee. 🎄",
+    description: "Free preview first",
+    call_to_action: "LEARN_MORE",
+    cta_label: "Start my free preview",
+    destination_url: OCS_URL,
+  },
+  {
+    angle: "no_shipping",
+    headline: "Too late to ship? This doesn't ship.",
+    primary_text:
+      "Missed the shipping cutoffs? A Christmas movie starring your family arrives as a download and a private link to share, usually within a day of approving the script. See your characters free before you pay a thing.",
+    description: "No parcel, no waiting on the post",
+    call_to_action: "LEARN_MORE",
+    cta_label: "See your characters free",
+    destination_url: OCS_URL,
+  },
+  {
+    angle: "instead_of",
+    headline: "Not another candle this year",
+    primary_text:
+      "Candle, socks, gift card… or a narrated Christmas movie where they're the stars? We write it from your memories, traditions and inside jokes, and put your names in the end credits. Start free and see the characters first.",
+    description: "One payment from $49.90",
+    call_to_action: "LEARN_MORE",
+    cta_label: "Start my free preview",
+    destination_url: OCS_URL,
+  },
+  {
+    angle: "far_apart",
+    headline: "Apart this Christmas?",
+    primary_text:
+      "Can't all be together this year? Send a Christmas movie starring the whole family, with your letter read aloud on screen. It comes with a private link to share, so everyone can watch it wherever they are.",
+    description: "Free preview, no card needed",
+    call_to_action: "LEARN_MORE",
+    cta_label: "Make our movie",
+    destination_url: OCS_URL,
+  },
+  {
+    angle: "want_nothing",
+    headline: "For parents who \"don't want anything\"",
+    primary_text:
+      "They said not to get them anything. Give them something nobody else can: an animated Christmas movie about your family, written from your story, with a dedication from you in the credits. Free preview first.",
+    description: "14-day money-back guarantee",
+    call_to_action: "LEARN_MORE",
+    cta_label: "Start my free preview",
+    destination_url: OCS_URL,
+  },
+  {
+    angle: "names",
+    headline: "Your names in the end credits",
+    primary_text:
+      "Your family as animated characters, your traditions in the script, your names in the credits. Answer a few questions, add a photo or two, and preview your characters free. One payment, no subscription.",
+    description: "From $49.90",
+    call_to_action: "LEARN_MORE",
+    cta_label: "See your characters free",
+    destination_url: OCS_URL,
+  },
+);
+
 /** Reels / short-video hooks from the kit. These are first-person; use them only with a real
  *  creator or customer saying them (lint flags them otherwise). */
 export const OCS_VIDEO_HOOKS = [
@@ -141,9 +209,40 @@ export const OCS_VIDEO_HOOKS = [
   "The most personal gift I've ever given took 10 minutes to make",
 ];
 
-/** Default automation guidance for the Christmas flight. Editable in the app; not universal advice. */
+/** Sell only where the product is in the buyer's language and they can afford it: the six main
+ *  English-speaking markets. Feeds only (no Audience Network), ages 30-65 to start. */
+export const OCS_TARGETING_POLICY: TargetingPolicy = {
+  allowed_countries: ["US", "GB", "CA", "AU", "NZ", "IE"],
+  default_age_min: 30,
+  default_age_max: 65,
+  default_placements: "facebook_instagram_feeds",
+  require_feeds_only: true,
+};
+
+/** Cost to make one order, per movie length ($8 to $30, owner-supplied; middle tier estimated).
+ *  Card fees set a little above Stripe's US rate because most other countries pay
+ *  international-card fees. Edit both in the app. */
+export const OCS_UNIT_ECONOMICS: UnitEconomics = {
+  tiers: [
+    { price_cents: 4990, cost_cents: 800 },
+    { price_cents: 5990, cost_cents: 1900 },
+    { price_cents: 6990, cost_cents: 3000 },
+  ],
+  default_cost_cents: 3000,
+  payment_fee_bps: 390,
+  payment_fee_fixed_cents: 30,
+};
+
+/** Christmas flight. Break-even is about $36.87 per sale (the 3-minute movie leaves the least), so:
+ *  aim for $25 a sale, pause any ad that spends break-even without a sale, and pause ads whose
+ *  cost per sale runs past break-even. Editable in the app; not universal advice. */
 export const OCS_SEASON = {
   season_end_date: "2026-12-25",
-  suggested_target_cpa_cents: 2500, // ~2x ROAS on the $49.90 entry price; set your own before enabling automation
-  suggested_daily_budget_cents: 3000,
+  // Midnight Christmas Eve on the US west coast, so orders stay open all of Dec 24 everywhere we sell.
+  pause_at: "2026-12-25T08:00:00Z",
+  suggested_target_cpa_cents: 2500,
+  break_even_cpa_cents: 3687,
+  suggested_daily_budget_cents: 5000,
+  account_daily_cap_cents: 10000,
+  boost: { cap_cents: 25000, from: "2026-12-18", to: "2026-12-23" },
 };

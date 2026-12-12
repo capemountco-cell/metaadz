@@ -28,7 +28,7 @@ enum RuleCatalog {
         switch kind {
         case "pause_no_purchases": return "Pauses after enough days and spend with zero Stripe-confirmed purchases. Never based on CTR."
         case "pause_high_cpa": return "Pauses when Stripe CPA stays above a multiple of your target CPA."
-        case "scale_winner": return "Raises budget in small steps when Stripe purchases beat target CPA, within your caps. Stops before season end."
+        case "scale_winner": return "Raises budget in small steps when Stripe purchases beat target CPA and the ad set used nearly all of yester's budget, within your caps. Stops before season end."
         case "season_end_pause": return "Pauses everything in scope when the season end date arrives."
         default: return ""
         }
@@ -268,7 +268,11 @@ struct ModeBanner: View {
     private func modeDetail(_ s: OwnerSettings?) -> String {
         guard let s else { return "" }
         let cap = s.accountDailyBudgetCapCents.map { "cap \(Fmt.money($0, currency: s.reportingCurrency))/day" } ?? "no account cap"
-        return "Max \(s.maxActionsPerDay) actions/day · \(cap) · insights stale after \(s.staleInsightsHours)h"
+        var boost = ""
+        if let b = s.boostDailyBudgetCapCents, let f = s.boostFrom, let t = s.boostTo {
+            boost = " · up to \(Fmt.money(b, currency: s.reportingCurrency))/day \(f)–\(t) if profitable"
+        }
+        return "Max \(s.maxActionsPerDay) actions/day · \(cap)\(boost) · insights stale after \(s.staleInsightsHours)h"
     }
 }
 
@@ -495,6 +499,9 @@ struct GuardrailsEditor: View {
     @State private var mode = "dry_run"
     @State private var maxActions = 10
     @State private var cap = ""
+    @State private var boostCap = ""
+    @State private var boostFrom = ""
+    @State private var boostTo = ""
     @State private var stale = 6
     @State private var retention = 395
     @State private var notify = true
@@ -524,6 +531,25 @@ struct GuardrailsEditor: View {
                 }
                 Stepper("Insights stale after \(stale)h", value: $stale, in: 1...72)
             }
+            Section {
+                HStack {
+                    Text("Boost daily cap")
+                    Spacer()
+                    TextField("none", text: $boostCap).multilineTextAlignment(.trailing).frame(maxWidth: 110)
+                }
+                HStack {
+                    Text("From")
+                    Spacer()
+                    TextField("YYYY-MM-DD", text: $boostFrom).multilineTextAlignment(.trailing).frame(maxWidth: 130).autocorrectionDisabled()
+                }
+                HStack {
+                    Text("To")
+                    Spacer()
+                    TextField("YYYY-MM-DD", text: $boostTo).multilineTextAlignment(.trailing).frame(maxWidth: 130).autocorrectionDisabled()
+                }
+            } header: { Text("Peak-days boost") } footer: {
+                Text("Between these dates the higher cap applies, but only while the last 3 days of Meta-attributed orders made a profit after order costs, card fees and ad spend.")
+            }
             Section("Data") {
                 Stepper("Keep visitor attribution \(retention) days", value: $retention, in: 30...1825, step: 5)
                 Toggle("Alert me when a change fails", isOn: $notify)
@@ -539,6 +565,8 @@ struct GuardrailsEditor: View {
             mode = s.automationMode; maxActions = s.maxActionsPerDay; stale = s.staleInsightsHours
             retention = s.dataRetentionDays; notify = s.notifyOnFailedActions
             cap = s.accountDailyBudgetCapCents.map { String(format: "%.2f", Double($0) / 100) } ?? ""
+            boostCap = s.boostDailyBudgetCapCents.map { String(format: "%.2f", Double($0) / 100) } ?? ""
+            boostFrom = s.boostFrom ?? ""; boostTo = s.boostTo ?? ""
         }
     }
 
@@ -551,6 +579,11 @@ struct GuardrailsEditor: View {
             "data_retention_days": retention, "notify_on_failed_actions": notify,
         ]
         if let d = Double(cap), d > 0 { patch["account_daily_budget_cap_cents"] = Int((d * 100).rounded()) }
+        if let d = Double(boostCap), d > 0 { patch["boost_daily_budget_cap_cents"] = Int((d * 100).rounded()) }
+        let day = #/\d{4}-\d{2}-\d{2}/#
+        let f = boostFrom.trimmingCharacters(in: .whitespaces), t = boostTo.trimmingCharacters(in: .whitespaces)
+        if f.isEmpty { patch["boost_from"] = NSNull() } else if f.wholeMatch(of: day) != nil { patch["boost_from"] = f }
+        if t.isEmpty { patch["boost_to"] = NSNull() } else if t.wholeMatch(of: day) != nil { patch["boost_to"] = t }
         do {
             _ = try await api.updateSettings(patch)
             await app.reloadBootstrap()

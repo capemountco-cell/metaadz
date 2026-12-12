@@ -1,5 +1,6 @@
 // Runs deterministic rules for a site, records proposed actions, executes approved ones.
 import { type Context, evaluateRules, type ObjectState, type Rule } from "./core/automation.ts";
+import { effectiveDailyCap, hasEconomics, metaProfit, type UnitEconomics } from "./core/economics.ts";
 import { audit, type Db, must, ownerSettings, raiseAlert, type Site } from "./db.ts";
 import { HttpError } from "./http.ts";
 import { applyObjectChange } from "./publisher.ts";
@@ -22,7 +23,21 @@ export async function evaluateSite(db: Db, site: Site, actor = "automation"): Pr
   // Window: last 14 days (rules use first_delivery_date + their own minimums inside it).
   const from = isoDay(-13), to = isoDay(0);
   const rollup = await objectRollup(db, site, from, to);
-  const { summary } = await buildSummary(db, site, isoDay(-6), to);
+  const { summary, rows } = await buildSummary(db, site, isoDay(-6), to);
+  // Yesterday's spend per object: scaling only adds budget where the current budget gets used.
+  const yesterday = isoDay(-1);
+  const lastDay = await objectRollup(db, site, yesterday, yesterday);
+  // Boost window: the higher cap applies only while the last 3 days of Meta-attributed orders made a profit.
+  const econ = (site.unit_economics ?? {}) as UnitEconomics;
+  const profitFrom = isoDay(-2);
+  const recentProfit = hasEconomics(econ)
+    ? metaProfit(
+      rows.payments.filter((p) => p.paid_at.slice(0, 10) >= profitFrom && p.currency.toLowerCase() === site.currency.toLowerCase()),
+      rows.insights.filter((r) => r.date >= profitFrom).reduce((a, r) => a + r.spend_cents, 0),
+      econ,
+    )
+    : null;
+  const cap = effectiveDailyCap(settings, to, recentProfit);
   const objects = must(await db.from("metaadz_meta_objects").select("meta_id, level, name, status, daily_budget_cents").eq("site_id", site.id), "loading objects") as AnyObj[];
   const states: ObjectState[] = objects.map((o) => {
     const m = rollup.get(o.meta_id);
@@ -30,6 +45,7 @@ export async function evaluateSite(db: Db, site: Site, actor = "automation"): Pr
       meta_id: o.meta_id, level: o.level, name: o.name, status: o.status, daily_budget_cents: o.daily_budget_cents,
       spend_cents: m?.spend_cents ?? 0, stripe_purchases: m?.stripe_purchases ?? 0, stripe_revenue_cents: m?.stripe_revenue_cents ?? 0,
       meta_purchases: m?.meta_purchases ?? 0, first_delivery_date: m?.first_delivery_date ?? null, days_with_delivery: m?.days_with_delivery ?? 0,
+      last_day_spend_cents: lastDay.get(o.meta_id)?.spend_cents ?? 0,
     };
   });
   const lastSync = must(await db.from("metaadz_insights_daily").select("fetched_at").eq("site_id", site.id).order("fetched_at", { ascending: false }).limit(1).maybeSingle(), "loading freshness") as { fetched_at: string } | null;
@@ -48,7 +64,7 @@ export async function evaluateSite(db: Db, site: Site, actor = "automation"): Pr
     openActionObjectIds: new Set(recent.filter((r) => OPEN.includes(r.status)).map((r) => r.object_meta_id)),
     actionsToday: actionsToday.length,
     maxActionsPerDay: settings.max_actions_per_day,
-    accountDailyCapCents: settings.account_daily_budget_cap_cents,
+    accountDailyCapCents: cap.cap_cents,
     currentAccountDailyBudgetCents: activeBudget,
     seasonEndDate: site.season_end_date,
     attributionCoverage: summary.attribution_coverage.ratio,
@@ -77,8 +93,8 @@ export async function evaluateSite(db: Db, site: Site, actor = "automation"): Pr
       dedupe_key: `approval_needed:${site.id}`,
     });
   }
-  await db.from("metaadz_sync_runs").update({ status: "ok", rows_written: created.length, finished_at: new Date().toISOString(), detail: evaluation.blocked }).eq("id", run.id);
-  return { created, skipped: evaluation.skipped, blocked: evaluation.blocked };
+  await db.from("metaadz_sync_runs").update({ status: "ok", rows_written: created.length, finished_at: new Date().toISOString(), detail: JSON.stringify({ blocked: evaluation.blocked, cap, recent_profit: recentProfit }) }).eq("id", run.id);
+  return { created, skipped: evaluation.skipped, blocked: evaluation.blocked, cap, recent_profit: recentProfit };
 }
 
 export async function executeAction(db: Db, site: Site, action: AnyObj, actor: string): Promise<AnyObj> {

@@ -34,6 +34,8 @@ export interface ObjectState {
   meta_purchases: number;
   first_delivery_date: string | null;
   days_with_delivery: number;
+  /** Spend on the last complete day (yesterday). Used to check an ad set is actually using its budget. */
+  last_day_spend_cents?: number | null;
 }
 
 export interface Context {
@@ -86,7 +88,7 @@ const num = (v: unknown, d: number): number => (typeof v === "number" && Number.
 export const RULE_DEFAULTS: Record<RuleKind, Record<string, number | string>> = {
   pause_no_purchases: { min_days: 3, min_spend_multiple_of_target_cpa: 2, min_attribution_coverage: 0.5 },
   pause_high_cpa: { min_days: 3, min_spend_cents: 0, cpa_multiple: 2.5 },
-  scale_winner: { min_purchases: 3, window_days: 3, increase_pct: 20, stop_scaling_days_before_season_end: 1 },
+  scale_winner: { min_purchases: 3, window_days: 3, increase_pct: 20, stop_scaling_days_before_season_end: 1, min_budget_utilization: 0 },
   season_end_pause: { pause_at_hour_local: 0 },
 };
 
@@ -243,6 +245,20 @@ export function evaluateRules(rules: Rule[], objects: ObjectState[], ctx: Contex
           if (o.stripe_purchases < minPurchases || !rule.target_cpa_cents) break;
           const cpaCents = Math.round(o.spend_cents / o.stripe_purchases);
           if (cpaCents > rule.target_cpa_cents) break;
+          // Only add budget where the ad set already spends what it has. If it can't spend today's
+          // budget, a bigger one changes nothing.
+          const minUtil = Math.min(Math.max(num(c.min_budget_utilization, 0), 0), 1);
+          if (minUtil > 0) {
+            const lastDay = o.last_day_spend_cents ?? null;
+            if (lastDay === null || lastDay < o.daily_budget_cents * minUtil) {
+              skipped.push({
+                rule_id: rule.id,
+                object_meta_id: o.meta_id,
+                reason: `Spent ${lastDay ?? 0} of ${o.daily_budget_cents} yesterday (needs ${Math.round(minUtil * 100)}%). More budget wouldn't be used.`,
+              });
+              break;
+            }
+          }
           const cap = rule.budget_cap_cents ?? o.daily_budget_cents;
           const next = Math.min(Math.round(o.daily_budget_cents * (1 + pct / 100)), cap);
           if (next <= o.daily_budget_cents) {
@@ -254,7 +270,7 @@ export function evaluateRules(rules: Rule[], objects: ObjectState[], ctx: Contex
             action: "set_daily_budget",
             before_value: { daily_budget_cents: o.daily_budget_cents },
             after_value: { daily_budget_cents: next },
-            evidence: { ...evidence, stripe_cpa_cents: cpaCents, increase_pct: pct, cap_cents: cap, window_days: windowDays },
+            evidence: { ...evidence, stripe_cpa_cents: cpaCents, increase_pct: pct, cap_cents: cap, window_days: windowDays, last_day_spend_cents: o.last_day_spend_cents ?? null, min_budget_utilization: minUtil },
             reason: `${o.stripe_purchases} first-party purchases at CPA ${cpaCents} <= target ${rule.target_cpa_cents}; +${pct}% budget.`,
           });
           break;
@@ -319,8 +335,17 @@ export function evaluateRules(rules: Rule[], objects: ObjectState[], ctx: Contex
     if (a.action === "set_daily_budget") {
       delta = Number(a.after_value.daily_budget_cents) - Number(a.before_value.daily_budget_cents);
       if (ctx.accountDailyCapCents !== null && accountBudget + delta > ctx.accountDailyCapCents) {
-        skipped.push({ rule_id: a.rule_id, object_meta_id: a.object_meta_id, reason: "Would exceed the account daily budget cap." });
-        continue;
+        // Use whatever room is left under the cap, if any.
+        const room = ctx.accountDailyCapCents - accountBudget;
+        if (room < 100) {
+          skipped.push({ rule_id: a.rule_id, object_meta_id: a.object_meta_id, reason: "Would exceed the account daily budget cap." });
+          continue;
+        }
+        const before = Number(a.before_value.daily_budget_cents);
+        a.after_value = { daily_budget_cents: before + room };
+        a.evidence = { ...a.evidence, clamped_to_account_cap_cents: ctx.accountDailyCapCents };
+        a.reason = `${a.reason} Limited to the account daily cap.`;
+        delta = room;
       }
     }
     if (a.status !== "recommended") {

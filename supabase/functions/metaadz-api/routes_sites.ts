@@ -1,4 +1,6 @@
-import { OCS_BRAND_PROFILE, OCS_DOMAIN, OCS_SEASON, OCS_SEED_CREATIVES } from "../_shared/core/copyKit.ts";
+import { OCS_BRAND_PROFILE, OCS_DOMAIN, OCS_SEASON, OCS_SEED_CREATIVES, OCS_TARGETING_POLICY, OCS_UNIT_ECONOMICS } from "../_shared/core/copyKit.ts";
+import { normalizeEconomics } from "../_shared/core/economics.ts";
+import { normalizePolicy } from "../_shared/core/targeting.ts";
 import { type BrandProfile, lintCreative } from "../_shared/core/creativeLint.ts";
 import { audit, type Db, must, type Site } from "../_shared/db.ts";
 import { HttpError, oneOf, optBool, optInt, optString, reqString, UUID } from "../_shared/http.ts";
@@ -31,6 +33,46 @@ export async function seedDefaultRules(db: Db, site: Site, targetCpaCents: numbe
   ]), "creating default rules");
 }
 
+/** OCS Christmas rules: judge fast, cut losers at break-even, scale only what profits and spends its budget.
+ *  They follow the owner's automation mode (dry run / approval / auto) rather than each being held in dry run. */
+export async function seedOcsRules(db: Db, site: Site): Promise<void> {
+  const base = { owner_id: site.owner_id, site_id: site.id, dry_run: false, require_approval: false, target_cpa_cents: OCS_SEASON.suggested_target_cpa_cents };
+  const be = OCS_SEASON.break_even_cpa_cents;
+  must(await db.from("metaadz_automation_rules").insert([
+    {
+      ...base, name: "Pause ads that spend break-even with no sale", kind: "pause_no_purchases", scope_level: "ad", cooldown_hours: 24,
+      conditions: { min_days: 0, min_spend_cents: be, min_spend_multiple_of_target_cpa: 0, min_attribution_coverage: 0.5 },
+    },
+    {
+      ...base, name: "Pause ads losing money per sale", kind: "pause_high_cpa", scope_level: "ad", cooldown_hours: 24,
+      conditions: { min_days: 0, min_spend_cents: be * 2, cpa_multiple: Math.round((be / OCS_SEASON.suggested_target_cpa_cents) * 100) / 100 },
+    },
+    {
+      ...base, name: "Double down on profitable ad sets", kind: "scale_winner", scope_level: "adset", cooldown_hours: 22,
+      budget_cap_cents: OCS_SEASON.boost.cap_cents,
+      conditions: { min_purchases: 2, window_days: 1, increase_pct: 25, min_budget_utilization: 0.9, stop_scaling_days_before_season_end: 1 },
+    },
+    { ...base, name: "Pause everything after Christmas Eve", kind: "season_end_pause", scope_level: "campaign", conditions: { pause_at: OCS_SEASON.pause_at } },
+  ]), "creating OCS rules");
+}
+
+/** Fills in the owner's daily cap and boost window from the OCS plan, only where they're still unset. */
+async function applyOcsBudgetDefaults(db: Db, ownerId: string): Promise<void> {
+  const s = must(await db.from("metaadz_owner_settings").select("account_daily_budget_cap_cents, boost_daily_budget_cap_cents").eq("owner_id", ownerId).maybeSingle(), "loading settings") as
+    | { account_daily_budget_cap_cents: number | null; boost_daily_budget_cap_cents: number | null }
+    | null;
+  const patch: Record<string, unknown> = {};
+  if (!s?.account_daily_budget_cap_cents) patch.account_daily_budget_cap_cents = OCS_SEASON.account_daily_cap_cents;
+  if (!s?.boost_daily_budget_cap_cents) {
+    patch.boost_daily_budget_cap_cents = OCS_SEASON.boost.cap_cents;
+    patch.boost_from = OCS_SEASON.boost.from;
+    patch.boost_to = OCS_SEASON.boost.to;
+  }
+  if (Object.keys(patch).length === 0) return;
+  if (s) must(await db.from("metaadz_owner_settings").update(patch).eq("owner_id", ownerId), "saving budget defaults");
+  else must(await db.from("metaadz_owner_settings").insert({ owner_id: ownerId, ...patch }), "saving budget defaults");
+}
+
 export function registerSiteRoutes(r: Router): void {
   r.add("GET", "/sites", async (c) => {
     return must(await c.db.from("metaadz_sites").select("*").eq("owner_id", c.userId).order("is_primary", { ascending: false }).order("created_at"), "loading sites");
@@ -50,12 +92,15 @@ export function registerSiteRoutes(r: Router): void {
       brand_profile: isOcs ? OCS_BRAND_PROFILE : { brand_name: name, domain },
       season_end_date: isOcs ? OCS_SEASON.season_end_date : null,
       conversion_definition: "one_time_purchase",
+      targeting_policy: isOcs ? OCS_TARGETING_POLICY : { default_age_min: 30, default_age_max: 65, default_placements: "facebook_instagram_feeds" },
+      unit_economics: isOcs ? OCS_UNIT_ECONOMICS : {},
     }).select("*").single(), "creating site") as Site;
     if (site.is_primary) await c.db.from("metaadz_sites").update({ is_primary: false }).eq("owner_id", c.userId).neq("id", site.id);
     let seeded = 0;
     if (isOcs) {
       seeded = await seedCopyKit(c.db, site);
-      await seedDefaultRules(c.db, site, OCS_SEASON.suggested_target_cpa_cents);
+      await seedOcsRules(c.db, site);
+      await applyOcsBudgetDefaults(c.db, c.userId);
     } else {
       await seedDefaultRules(c.db, site, null);
     }
@@ -83,6 +128,12 @@ export function registerSiteRoutes(r: Router): void {
       patch.allowed_origins = (b.allowed_origins as unknown[]).filter((o): o is string => typeof o === "string" && /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(o)).slice(0, 20);
     }
     if (b.brand_profile && typeof b.brand_profile === "object") patch.brand_profile = b.brand_profile;
+    try {
+      if (b.targeting_policy !== undefined) patch.targeting_policy = normalizePolicy(b.targeting_policy);
+      if (b.unit_economics !== undefined) patch.unit_economics = normalizeEconomics(b.unit_economics);
+    } catch (msg) {
+      throw new HttpError(400, "invalid_input", String(msg));
+    }
     if (optBool(b, "is_primary") === true) {
       await c.db.from("metaadz_sites").update({ is_primary: false }).eq("owner_id", c.userId);
       patch.is_primary = true;
@@ -110,6 +161,13 @@ export function registerSiteRoutes(r: Router): void {
     }
     const mad = optInt(b, "max_actions_per_day", 0, 500); if (mad !== undefined && mad !== null) patch.max_actions_per_day = mad;
     const cap = optInt(b, "account_daily_budget_cap_cents", 100, 100_000_000); if (cap !== undefined) patch.account_daily_budget_cap_cents = cap;
+    const boost = optInt(b, "boost_daily_budget_cap_cents", 100, 100_000_000); if (boost !== undefined) patch.boost_daily_budget_cap_cents = boost;
+    for (const k of ["boost_from", "boost_to"]) {
+      const v = optString(b, k, 10);
+      if (v === undefined) continue;
+      if (v !== null && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new HttpError(400, "invalid_input", `${k} must be YYYY-MM-DD.`);
+      patch[k] = v;
+    }
     const stale = optInt(b, "stale_insights_hours", 1, 72); if (stale !== undefined && stale !== null) patch.stale_insights_hours = stale;
     const ret = optInt(b, "data_retention_days", 30, 1825); if (ret !== undefined && ret !== null) patch.data_retention_days = ret;
     const nf = optBool(b, "notify_on_failed_actions"); if (nf !== undefined) patch.notify_on_failed_actions = nf;

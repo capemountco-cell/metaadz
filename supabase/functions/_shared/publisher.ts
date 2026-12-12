@@ -4,6 +4,7 @@ import { validateAdDraft } from "./core/adValidation.ts";
 import { type BrandProfile, lintCreative } from "./core/creativeLint.ts";
 import { bytesToBase64 } from "./core/crypto.ts";
 import { URL_TAGS } from "./core/metaMapping.ts";
+import type { TargetingPolicy } from "./core/targeting.ts";
 import { audit, type Db, must, type OwnerSettings, type Site } from "./db.ts";
 import { HttpError } from "./http.ts";
 import { MetaApiError, metaErrorToHttp, metaPost } from "./meta.ts";
@@ -28,7 +29,7 @@ export async function validateDraft(db: Db, site: Site, settings: OwnerSettings,
   const meta = await assetFor(db, site.id, "meta");
   return validateAdDraft(draft as never, creativeIssues, {
     ad_account_id: meta?.ad_account_id, pixel_id: meta?.pixel_id, page_id: meta?.page_id, meta_status: meta?.status,
-  }, { maxDailyBudgetCents: settings.account_daily_budget_cap_cents });
+  }, { maxDailyBudgetCents: settings.account_daily_budget_cap_cents, policy: site.targeting_policy as TargetingPolicy | null });
 }
 
 async function uploadImage(token: string, act: string, imageUrl: string): Promise<string> {

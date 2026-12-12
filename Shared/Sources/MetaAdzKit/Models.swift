@@ -13,6 +13,10 @@ public struct OwnerSettings: Codable, Hashable, Sendable {
     public var timezone: String
     public var dataRetentionDays: Int
     public var notifyOnFailedActions: Bool
+    /// Higher daily cap used only between `boostFrom` and `boostTo`, and only while recent Meta profit is above zero.
+    public var boostDailyBudgetCapCents: Int?
+    public var boostFrom: String?
+    public var boostTo: String?
 }
 
 public struct Site: Codable, Hashable, Identifiable, Sendable {
@@ -30,6 +34,29 @@ public struct Site: Codable, Hashable, Identifiable, Sendable {
     public var attributionWindow: String
     public var seasonEndDate: String?
     public var brandProfile: JSONValue?
+    /// Allowed/default countries, default ages and placements for new ads.
+    public var targetingPolicy: JSONValue?
+    /// Cost to make one order per price tier, plus payment fees.
+    public var unitEconomics: JSONValue?
+}
+
+public extension Site {
+    /// Countries a new ad starts with: the policy's defaults, else its allowed list, else US.
+    var defaultCountries: [String] {
+        let p = targetingPolicy
+        let d = (p?["default_countries"]?.arrayValue ?? []).compactMap(\.stringValue)
+        if !d.isEmpty { return d }
+        let a = allowedCountries
+        return a.isEmpty ? ["US"] : a
+    }
+    var allowedCountries: [String] { (targetingPolicy?["allowed_countries"]?.arrayValue ?? []).compactMap(\.stringValue) }
+    var defaultAgeMin: Int { targetingPolicy?["default_age_min"]?.doubleValue.map { Int($0) } ?? 30 }
+    var defaultAgeMax: Int { targetingPolicy?["default_age_max"]?.doubleValue.map { Int($0) } ?? 65 }
+    var requiresFeedsOnly: Bool { targetingPolicy?["require_feeds_only"] == .bool(true) }
+    var defaultPlacements: String {
+        if requiresFeedsOnly { return "facebook_instagram_feeds" }
+        return targetingPolicy?["default_placements"]?.stringValue ?? "facebook_instagram_feeds"
+    }
 }
 
 public struct Connection: Codable, Hashable, Identifiable, Sendable {

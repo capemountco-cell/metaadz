@@ -60,8 +60,33 @@ test("scale winner raises budget gradually and respects caps + season end", () =
   assert.equal(capped.actions.length, 0);
   const late = evaluateRules([scale], [adset], ctx({ now: new Date("2026-12-24T12:00:00Z"), insightsFetchedAt: new Date("2026-12-24T11:00:00Z") }));
   assert.equal(late.actions.length, 0);
+  // Near the account cap, the raise is trimmed to the room left; with under 1.00 of room it's skipped.
   const acct = evaluateRules([scale], [adset], ctx({ accountDailyCapCents: 3300, currentAccountDailyBudgetCents: 3000 }));
-  assert.equal(acct.actions.length, 0);
+  assert.equal(acct.actions.length, 1);
+  assert.deepEqual(acct.actions[0].after_value, { daily_budget_cents: 3300 });
+  const full = evaluateRules([scale], [adset], ctx({ accountDailyCapCents: 3050, currentAccountDailyBudgetCents: 3000 }));
+  assert.equal(full.actions.length, 0);
+});
+
+test("scale winner only adds budget where yesterday's budget was nearly all spent", () => {
+  const scale = rule({ id: "r2", kind: "scale_winner", scope_level: "adset", budget_cap_cents: 25000, conditions: { min_purchases: 2, window_days: 1, increase_pct: 25, min_budget_utilization: 0.9 } });
+  const adset = ad({ meta_id: "s1", level: "adset", daily_budget_cents: 5000, spend_cents: 4000, stripe_purchases: 2, first_delivery_date: "2026-12-11" });
+  const underSpent = evaluateRules([scale], [{ ...adset, last_day_spend_cents: 3000 }], ctx());
+  assert.equal(underSpent.actions.length, 0);
+  assert.match(underSpent.skipped[0].reason, /wouldn't be used/);
+  const fullySpent = evaluateRules([scale], [{ ...adset, last_day_spend_cents: 4800 }], ctx());
+  assert.equal(fullySpent.actions.length, 1);
+  assert.deepEqual(fullySpent.actions[0].after_value, { daily_budget_cents: 6250 });
+});
+
+test("fast kill: pauses an ad on its first day once it spends break-even with no sale", () => {
+  const kill = rule({ conditions: { min_days: 0, min_spend_cents: 3687, min_spend_multiple_of_target_cpa: 0 } });
+  const fresh = ad({ first_delivery_date: "2026-12-12", days_with_delivery: 1 });
+  assert.equal(evaluateRules([kill], [{ ...fresh, spend_cents: 3000 }], ctx()).actions.length, 0);
+  const e = evaluateRules([kill], [{ ...fresh, spend_cents: 3700 }], ctx());
+  assert.equal(e.actions.length, 1);
+  assert.equal(e.actions[0].action, "pause");
+  assert.equal(evaluateRules([kill], [{ ...fresh, spend_cents: 3700, stripe_purchases: 1 }], ctx()).actions.length, 0);
 });
 
 test("scale rule without a budget cap is not ready", () => {

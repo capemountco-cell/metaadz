@@ -6,6 +6,7 @@ import { HttpError, oneOf, optInt, optString, reqString } from "../_shared/http.
 import { publishDraft, validateDraft } from "../_shared/publisher.ts";
 import { seedCopyKit } from "./routes_sites.ts";
 import type { Router } from "./router.ts";
+import { applyPolicyDefaults, type TargetingPolicy } from "../_shared/core/targeting.ts";
 
 // deno-lint-ignore no-explicit-any
 type AnyObj = Record<string, any>;
@@ -145,8 +146,9 @@ export function registerCreativeRoutes(r: Router): void {
     const site = await c.site();
     const f = draftFields(c.body);
     if (!f.name) throw new HttpError(400, "invalid_input", "name is required.");
-    if (!f.end_time && site.season_end_date) f.end_time = `${site.season_end_date}T05:00:00Z`;
-    const row = must(await c.db.from("metaadz_ad_drafts").insert({ owner_id: c.userId, site_id: site.id, ...f }).select("*").single(), "saving draft") as AnyObj;
+    if (!f.end_time && site.season_end_date) f.end_time = `${site.season_end_date}T08:00:00Z`;
+    const filled = applyPolicyDefaults(f, site.targeting_policy as TargetingPolicy | null);
+    const row = must(await c.db.from("metaadz_ad_drafts").insert({ owner_id: c.userId, site_id: site.id, ...filled }).select("*").single(), "saving draft") as AnyObj;
     const validation = await validateDraft(c.db, site, await c.settings(), row);
     const out = must(await c.db.from("metaadz_ad_drafts").update({ validation }).eq("id", row.id).select("*").single(), "saving validation");
     await audit(c.db, { owner_id: c.userId, site_id: site.id, actor: c.actor, route: "POST /ads/drafts", action: "create_ad_draft", target: row.id });

@@ -98,11 +98,11 @@ struct AdDraftEditor: View {
 
     @State private var name = ""
     @State private var objective = "OUTCOME_SALES"
-    @State private var budget = "30"
+    @State private var budget = "50"
     @State private var countries = "US"
-    @State private var ageMin = 25
+    @State private var ageMin = 30
     @State private var ageMax = 65
-    @State private var placements = "advantage_plus"
+    @State private var placements = "facebook_instagram_feeds"
     @State private var hasEnd = true
     @State private var endDate = Date()
     @State private var validation: [ValidationIssue] = []
@@ -142,8 +142,12 @@ struct AdDraftEditor: View {
                 Stepper("Min age: \(ageMin)", value: $ageMin, in: 18...65)
                 Stepper("Max age: \(ageMax)", value: $ageMax, in: 18...65)
                 Picker("Placements", selection: $placements) {
-                    Text("Advantage+ (recommended)").tag("advantage_plus")
                     Text("Facebook & Instagram feeds").tag("facebook_instagram_feeds")
+                    if !site.requiresFeedsOnly { Text("Advantage+ (includes Audience Network)").tag("advantage_plus") }
+                }
+                if !site.allowedCountries.isEmpty {
+                    Text("This site sells in \(site.allowedCountries.joined(separator: ", ")). Other countries are blocked.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             Section("Schedule") {
@@ -176,7 +180,9 @@ struct AdDraftEditor: View {
     private func fill() {
         guard !loaded else { return }
         loaded = true
-        if let s = site.seasonEndDate, let d = Fmt.date(s) { endDate = d.addingTimeInterval(5 * 3600) } else { endDate = Date().addingTimeInterval(14 * 86_400) }
+        if let s = site.seasonEndDate, let d = Fmt.date(s) { endDate = d.addingTimeInterval(8 * 3600) } else { endDate = Date().addingTimeInterval(14 * 86_400) }
+        countries = site.defaultCountries.joined(separator: ", ")
+        ageMin = site.defaultAgeMin; ageMax = site.defaultAgeMax; placements = site.defaultPlacements
         if let c = creative { name = "\(site.name) - \(Fmt.humanize(c.angle ?? "ad"))" }
         guard let d = draft else { return }
         name = d.name; objective = d.objective; budget = String(format: "%.2f", Double(d.dailyBudgetCents) / 100)
