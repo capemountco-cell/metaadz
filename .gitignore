@@ -1,1 +1,10 @@
 node_modules/
+.DS_Store
+build/
+DerivedData/
+*.xcodeproj/
+!*.xcodeproj/project.xcworkspace/
+.swiftpm/
+Shared/.build/
+supabase/.temp/
+.env

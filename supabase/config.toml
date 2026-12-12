@@ -1,0 +1,33 @@
+# Supabase CLI config (only the parts MetaAdz relies on).
+project_id = "metaadz"
+
+[api]
+enabled = true
+port = 54321
+
+[db]
+port = 54322
+major_version = 17
+
+[auth]
+enabled = true
+site_url = "metaadz://auth-callback"
+additional_redirect_urls = ["metaadz://auth-callback"]
+
+# All functions verify auth themselves:
+#  - api:            validates the user's Supabase JWT on every route (except the Meta OAuth redirect,
+#                    which is validated by a single-use state token)
+#  - stripe-webhook: Stripe-Signature HMAC
+#  - track:          public site key + origin allow-list (write-only, no data returned)
+#  - cron:           x-cron-secret header
+[functions.api]
+verify_jwt = false
+
+[functions.stripe-webhook]
+verify_jwt = false
+
+[functions.track]
+verify_jwt = false
+
+[functions.cron]
+verify_jwt = false
