@@ -33,7 +33,10 @@ public enum JSONValue: Codable, Hashable, Sendable {
     }
 
     public subscript(key: String) -> JSONValue? {
-        if case .object(let o) = self { return o[key] }
+        if case .object(let o) = self {
+            // Keys inside free-form JSON keep the server's snake_case; accept camelCase too.
+            return o[key] ?? o[JSONValue.snakeCased(key)] ?? o[JSONValue.camelCased(key)]
+        }
         return nil
     }
 
@@ -72,5 +75,19 @@ public enum JSONValue: Codable, Hashable, Sendable {
             default: return (k, v.stringValue ?? "")
             }
         }
+    }
+
+    static func snakeCased(_ s: String) -> String {
+        var out = ""
+        for ch in s {
+            if ch.isUppercase { out += "_" + ch.lowercased() } else { out.append(ch) }
+        }
+        return out
+    }
+
+    static func camelCased(_ s: String) -> String {
+        let parts = s.split(separator: "_")
+        guard let first = parts.first else { return s }
+        return String(first) + parts.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
     }
 }
