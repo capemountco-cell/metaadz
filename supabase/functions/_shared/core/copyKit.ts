@@ -244,6 +244,9 @@ export const OCS_SEASON = {
   break_even_cpa_cents: 3687,
   no_sale_cutoff_cents: 2500,
   loser_check_min_spend_cents: 5000,
+  // Profit first: an ad whose cost per sale passes $30 leaves under ~$7 a sale, so it's paused
+  // rather than run to break-even.
+  max_cpa_cents: 3000,
   suggested_daily_budget_cents: 5000,
   account_daily_cap_cents: 10000,
   boost: { cap_cents: 25000, from: "2026-12-18", to: "2026-12-23" },
