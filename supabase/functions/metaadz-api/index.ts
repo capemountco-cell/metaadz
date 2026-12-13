@@ -44,7 +44,13 @@ Deno.serve(async (req) => {
       const { data, error } = await db.auth.getUser(token);
       if (error || !data.user) throw new HttpError(401, "unauthenticated", "Your session expired. Sign in again.");
       // This Supabase project can be shared with other apps, so MetaAdz can be limited to named accounts.
-      const allowed = (optionalEnv("METAADZ_ALLOWED_EMAILS") ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
+      // The metaadz_allowed_owners table (also enforced by database triggers) is the source of truth;
+      // METAADZ_ALLOWED_EMAILS can add more accounts.
+      const { data: owners } = await db.from("metaadz_allowed_owners").select("email");
+      const allowed = [
+        ...(owners ?? []).map((o: { email: string }) => o.email),
+        ...(optionalEnv("METAADZ_ALLOWED_EMAILS") ?? "").split(","),
+      ].map((e) => e.trim().toLowerCase()).filter(Boolean);
       if (allowed.length && !allowed.includes((data.user.email ?? "").toLowerCase())) {
         throw new HttpError(403, "not_allowed", "This account isn't enabled for MetaAdz.");
       }
