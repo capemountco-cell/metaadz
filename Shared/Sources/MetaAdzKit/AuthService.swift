@@ -21,13 +21,33 @@ public actor AuthService {
     public init(config: ServerConfig, session: URLSession = .shared) {
         self.config = config
         self.session = session
-        if let data = Keychain.get(account: Self.keychainAccount),
-           let s = try? JSONDecoder().decode(AuthSession.self, from: data) {
-            current = s
+        current = Self.storedSession()
+    }
+
+    /// The newest session saved by this app or its widget (they share it through the App Group,
+    /// so a token refreshed in one process is never reused, revoked, by the other).
+    private static func storedSession() -> AuthSession? {
+        let dec = JSONDecoder()
+        let kc = Keychain.get(account: keychainAccount).flatMap { try? dec.decode(AuthSession.self, from: $0) }
+        let shared = SharedStore.defaults.data(forKey: sharedKey).flatMap { try? dec.decode(AuthSession.self, from: $0) }
+        switch (kc, shared) {
+        case let (a?, b?): return a.expiresAt >= b.expiresAt ? a : b
+        case let (a?, nil): return a
+        case let (nil, b?): return b
+        default: return nil
         }
     }
 
-    public var currentSession: AuthSession? { current }
+    private static let sharedKey = "metaadz.sharedSession"
+
+    private func reloadStored() {
+        if let s = Self.storedSession(), s.expiresAt > (current?.expiresAt ?? .distantPast) { current = s }
+    }
+
+    public var currentSession: AuthSession? {
+        reloadStored()
+        return current
+    }
 
     private struct TokenResponse: Decodable {
         let access_token: String
@@ -65,7 +85,10 @@ public actor AuthService {
         do { t = try JSONDecoder().decode(TokenResponse.self, from: data) } catch { throw APIError.decoding("auth token") }
         let s = AuthSession(accessToken: t.access_token, refreshToken: t.refresh_token, expiresAt: Date().addingTimeInterval(t.expires_in), userId: t.user.id, email: t.user.email)
         current = s
-        if let encoded = try? JSONEncoder().encode(s) { Keychain.set(encoded, account: Self.keychainAccount) }
+        if let encoded = try? JSONEncoder().encode(s) {
+            Keychain.set(encoded, account: Self.keychainAccount)
+            SharedStore.defaults.set(encoded, forKey: Self.sharedKey)
+        }
         return s
     }
 
@@ -88,6 +111,7 @@ public actor AuthService {
     }
 
     public func validAccessToken() async throws -> String {
+        reloadStored()
         guard let s = current else { throw APIError.unauthenticated("Sign in required.") }
         if !s.isExpiring { return s.accessToken }
         return try await refresh().accessToken
@@ -96,6 +120,10 @@ public actor AuthService {
     @discardableResult
     public func refresh() async throws -> AuthSession {
         if let task = refreshTask { return try await task.value }
+        let before = current?.accessToken
+        reloadStored()
+        // The widget (or app) already refreshed: use its new token instead of spending the old refresh token.
+        if let s = current, s.accessToken != before, !s.isExpiring { return s }
         guard let s = current else { throw APIError.unauthenticated("Sign in required.") }
         let task = Task { () throws -> AuthSession in
             let data = try await self.post("token", query: [URLQueryItem(name: "grant_type", value: "refresh_token")], body: ["refresh_token": s.refreshToken])
@@ -119,5 +147,6 @@ public actor AuthService {
     private func clear() {
         current = nil
         Keychain.delete(account: Self.keychainAccount)
+        SharedStore.defaults.removeObject(forKey: Self.sharedKey)
     }
 }

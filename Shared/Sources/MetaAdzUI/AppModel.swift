@@ -28,6 +28,11 @@ public final class AppModel {
     public var pendingPairing: PairingRequest?
     /// Bumped to make screens reload (after a connection change, publish, etc.).
     public private(set) var refreshToken = 0
+    /// Today's live numbers (Today tab, widgets, Live Activity).
+    public private(set) var live: LiveSnapshot? = SharedStore.loadSnapshot()
+    public private(set) var liveAlerts: [AlertItem] = []
+    public private(set) var liveError: String?
+    public private(set) var isRefreshingLive = false
 
     public init() {
         selectedSiteId = UserDefaults.standard.string(forKey: "metaadz.selectedSite")
@@ -121,12 +126,52 @@ public final class AppModel {
             if site == nil || !sites.contains(where: { $0.id == selectedSiteId }) {
                 selectedSiteId = site?.id
             }
+            if let config { SharedStore.saveConfig(config, siteId: site?.id) }
             refreshToken += 1
         } catch let e as APIError {
             bootstrapError = e
             if e.isAuth { phase = .signedOut }
         } catch {
             bootstrapError = .network(error.localizedDescription)
+        }
+    }
+
+    /// Pulls today's numbers and pushes them to the Lock Screen, widgets and notifications.
+    public func refreshLive() async {
+        guard let api, phase == .ready else { return }
+        if bootstrap == nil { await reloadBootstrap() }
+        guard let site else { return }
+        isRefreshingLive = true
+        defer { isRefreshingLive = false }
+        do {
+            let snap = try await api.liveSnapshot(siteId: site.id, settings: settings)
+            let alerts = (try? await api.alerts()) ?? liveAlerts
+            live = snap
+            liveAlerts = alerts
+            liveError = nil
+            await LiveUpdater.publish(snap, alerts: alerts, siteName: site.name)
+        } catch let e as APIError {
+            liveError = e.errorDescription
+            if e.isAuth { phase = .signedOut }
+        } catch {
+            liveError = error.localizedDescription
+        }
+    }
+
+    /// Hands-free = automation mode "auto": new ads publish and switch on by themselves, within the daily limit.
+    public var handsFree: Bool { settings?.automationMode == "auto" && !(settings?.killSwitch ?? false) }
+
+    public func setHandsFree(_ on: Bool) async {
+        guard let api else { return }
+        do {
+            var patch: [String: Any?] = ["automation_mode": on ? "auto" : "approval"]
+            if on && settings?.killSwitch == true { patch["kill_switch"] = false }
+            _ = try await api.updateSettings(patch)
+            await reloadBootstrap()
+            await refreshLive()
+            notify(on ? "Hands-free is on. MetaAdz runs your ads." : "Hands-free is off. Nothing changes without you.")
+        } catch {
+            handle(error: error)
         }
     }
 

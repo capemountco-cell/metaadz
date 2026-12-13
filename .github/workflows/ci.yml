@@ -60,6 +60,13 @@ jobs:
             build > build/ios-build.log 2>&1 || { grep -E "error:" -A3 build/ios-build.log | head -200; tail -50 build/ios-build.log; exit 1; }
           tail -5 build/ios-build.log
           test -d build/ios/Build/Products/Release-iphoneos/MetaAdz.app
+      - name: Ad-hoc sign with entitlements (App Group for widgets; Sideloadly re-signs with your Apple ID)
+        run: |
+          APP=build/ios/Build/Products/Release-iphoneos/MetaAdz.app
+          ls "$APP/PlugIns"
+          codesign -f -s - --entitlements ios/MetaAdzWidgets/MetaAdzWidgets.entitlements "$APP/PlugIns/MetaAdzWidgets.appex"
+          codesign -f -s - --entitlements ios/MetaAdz/MetaAdz.entitlements "$APP"
+          codesign -d --entitlements - "$APP/PlugIns/MetaAdzWidgets.appex"
       - name: Package unsigned .ipa
         run: |
           mkdir -p dist/ipa/Payload
