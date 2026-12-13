@@ -47,7 +47,7 @@ export async function publishDraft(db: Db, site: Site, settings: OwnerSettings, 
   if (settings.kill_switch) throw new HttpError(409, "kill_switch", "Kill switch is on. Turn it off in Settings to publish.");
   const draft = must(await db.from("metaadz_ad_drafts").select("*").eq("id", draftId).eq("site_id", site.id).maybeSingle(), "loading draft") as AnyObj | null;
   if (!draft) throw new HttpError(404, "draft_not_found", "Draft not found.");
-  if (draft.status === "published_paused") throw new HttpError(409, "already_published", "This draft is already published.");
+  if (draft.status === "published_paused" && draft.meta_ad_id) throw new HttpError(409, "already_published", "This draft is already published.");
   if (draft.status === "publishing") throw new HttpError(409, "publishing", "This draft is already being published.");
 
   const issues = await validateDraft(db, site, settings, draft);
@@ -61,7 +61,7 @@ export async function publishDraft(db: Db, site: Site, settings: OwnerSettings, 
   if (!creds.pageId) throw new HttpError(409, "meta_no_page", "Select a Facebook Page in Settings.");
 
   // Claim the draft (prevents double publish).
-  const claim = must(await db.from("metaadz_ad_drafts").update({ status: "publishing", validation: issues, publish_error: null }).eq("id", draftId).in("status", ["draft", "validated", "failed"]).select("id"), "claiming draft") as AnyObj[];
+  const claim = must(await db.from("metaadz_ad_drafts").update({ status: "publishing", validation: issues, publish_error: null }).eq("id", draftId).in("status", ["draft", "validated", "failed", "published_paused"]).select("id"), "claiming draft") as AnyObj[];
   if (claim.length === 0) throw new HttpError(409, "publishing", "This draft is already being published.");
 
   const act = creds.adAccountId;
@@ -139,6 +139,7 @@ export async function publishDraft(db: Db, site: Site, settings: OwnerSettings, 
       creative: { creative_id: ids.meta_creative_id },
       status: "PAUSED",
     });
+    if (!ad?.id) throw new MetaApiError(502, { error: { message: `Meta didn't return the new ad: ${JSON.stringify(ad).slice(0, 300)}` } });
     const publishedAt = new Date().toISOString();
     must(await db.from("metaadz_ad_drafts").update({ meta_ad_id: ad.id, status: "published_paused", published_at: publishedAt }).eq("id", draftId), "saving publish result");
     // Record the new objects so they show up before the next object sync.

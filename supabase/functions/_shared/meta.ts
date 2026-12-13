@@ -69,7 +69,9 @@ export async function metaPost<T = unknown>(path: string, token: string, params:
     body: sp,
   });
   const body = await parse(res);
-  if (!res.ok) throw new MetaApiError(res.status, body);
+  // Meta sometimes answers a write with HTTP 200 and an error body (e.g. a pending security check).
+  // deno-lint-ignore no-explicit-any
+  if (!res.ok || (body as any)?.error) throw new MetaApiError(res.ok ? 400 : res.status, body);
   return body as T;
 }
 

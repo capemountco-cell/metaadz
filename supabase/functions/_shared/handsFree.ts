@@ -27,7 +27,7 @@ export async function runHandsFree(db: Db, site: Site): Promise<AnyObj> {
     try {
       // The owner turned on Hands-free, which approves the ad's creative for them.
       if (d.creative_id) await db.from("metaadz_creative_drafts").update({ status: "approved", approved_at: new Date().toISOString() }).eq("id", d.creative_id).neq("status", "approved");
-      const ids = d.status === "published_paused"
+      const ids = d.status === "published_paused" && d.meta_ad_id
         ? { meta_campaign_id: d.meta_campaign_id, meta_adset_id: d.meta_adset_id, meta_ad_id: d.meta_ad_id }
         : await publishDraft(db, site, settings, d.id, "hands_free");
       for (const metaId of [ids.meta_ad_id, ids.meta_adset_id, ids.meta_campaign_id]) {
@@ -51,6 +51,8 @@ export async function runHandsFree(db: Db, site: Site): Promise<AnyObj> {
       const msg = e instanceof Error ? e.message : String(e);
       out.push({ draft: d.id, error: msg });
       await raiseAlert(db, { owner_id: site.owner_id, site_id: site.id, severity: "critical", kind: "hands_free_failed", title: `Couldn't put “${d.name}” live`, body: msg, dedupe_key: `hands_free_failed:${d.id}` });
+      // A repeat failure keeps the open alert; show its latest reason.
+      await db.from("metaadz_alerts").update({ body: msg }).eq("dedupe_key", `hands_free_failed:${d.id}`).is("acknowledged_at", null);
     }
   }
   return { cap_cents: cap, active_cents: active, drafts: out };
