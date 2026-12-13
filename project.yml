@@ -42,8 +42,8 @@ targets:
             CFBundleURLSchemes: [metaadz]
         # Optional: bake in your Supabase project so users skip the server step.
         # These are public identifiers, not secrets. Leave empty to enter in-app.
-        MetaAdzSupabaseURL: ""
-        MetaAdzPublishableKey: ""
+        MetaAdzSupabaseURL: "https://qxicmbqqyedtggaowvrr.supabase.co"
+        MetaAdzPublishableKey: "sb_publishable_2DraoIRP7pOVEWa6syJeFQ_iA6qyw5M"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.ourchristmasstory.metaadz.ios
@@ -71,8 +71,8 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: org.ourchristmasstory.metaadz
             CFBundleURLSchemes: [metaadz]
-        MetaAdzSupabaseURL: ""
-        MetaAdzPublishableKey: ""
+        MetaAdzSupabaseURL: "https://qxicmbqqyedtggaowvrr.supabase.co"
+        MetaAdzPublishableKey: "sb_publishable_2DraoIRP7pOVEWa6syJeFQ_iA6qyw5M"
     entitlements:
       path: macos/MetaAdzMac/MetaAdzMac.entitlements
       properties:
