@@ -30,7 +30,7 @@ jobs:
           deno-version: v2.x
       - name: Type-check Edge Functions
         working-directory: supabase/functions
-        run: deno check metaadz-api/index.ts metaadz-stripe-webhook/index.ts metaadz-track/index.ts metaadz-cron/index.ts
+        run: deno check metaadz-api/index.ts metaadz-stripe-webhook/index.ts metaadz-track/index.ts metaadz-cron/index.ts metaadz-hands-free/index.ts metaadz-meta-callback/index.ts
       - name: Secret scan (source)
         run: ./scripts/secret-scan.sh .
 

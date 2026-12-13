@@ -193,8 +193,16 @@ public final class AppModel {
             return
         }
         if url.host == "meta-connected" {
-            let ok = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "status" }?.value == "ok"
-            toast = ok ? "Meta connected. Now choose the ad account, Pixel and Page." : "Meta connection was cancelled."
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let value = { (name: String) in items.first { $0.name == name }?.value }
+            switch value("status") {
+            case "ok":
+                toast = value("ready") == "1" ? "Facebook reconnected. Your ads keep running." : "Meta connected. Now choose the ad account, Pixel and Page."
+            case "cancelled":
+                toast = "Facebook login was cancelled."
+            default:
+                toast = "Facebook login failed: \(value("message") ?? "unknown error")"
+            }
             Task { await reloadBootstrap() }
         }
     }

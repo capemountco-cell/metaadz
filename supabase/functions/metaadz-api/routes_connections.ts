@@ -6,6 +6,7 @@ import { env, functionsBaseUrl, optionalEnv } from "../_shared/env.ts";
 import { HttpError, optString, reqString } from "../_shared/http.ts";
 import { graphVersion, metaErrorToHttp, metaGet, metaGetAll } from "../_shared/meta.ts";
 import { assetFor, getSecret, putSecret } from "../_shared/secrets.ts";
+import { finishMetaOAuth, metaRedirectUri, redirectTo, upsertAsset } from "../_shared/metaOAuth.ts";
 import type { Router } from "./router.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -22,14 +23,6 @@ export const STRIPE_WEBHOOK_EVENTS = [
 ];
 
 const META_SCOPES = ["ads_management", "ads_read", "business_management", "pages_show_list", "pages_read_engagement"];
-
-async function upsertAsset(db: Db, site: Site, provider: "stripe" | "meta", fields: AnyObj): Promise<AnyObj> {
-  const existing = await assetFor(db, site.id, provider);
-  if (existing) {
-    return must(await db.from("metaadz_connected_assets").update(fields).eq("id", existing.id).select("*").single(), "updating connection");
-  }
-  return must(await db.from("metaadz_connected_assets").insert({ owner_id: site.owner_id, site_id: site.id, provider, ...fields }).select("*").single(), "saving connection");
-}
 
 async function stripeGet(path: string, key: string): Promise<{ ok: boolean; status: number; body: AnyObj }> {
   const res = await fetch(`https://api.stripe.com/v1/${path}`, { headers: { Authorization: `Bearer ${key}` } });
@@ -48,19 +41,6 @@ async function verifyStripeKey(key: string): Promise<{ accountId: string | null;
 
 function webhookUrl(site: Site): string {
   return `${functionsBaseUrl()}/metaadz-stripe-webhook?site=${site.id}`;
-}
-
-function metaRedirectUri(): string {
-  return optionalEnv("METAADZ_META_REDIRECT_URI") ?? `${functionsBaseUrl()}/metaadz-api/connections/meta/callback`;
-}
-
-function htmlPage(title: string, message: string, deepLink?: string): Response {
-  const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]!));
-  const body = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
-<style>body{font:16px -apple-system,system-ui,sans-serif;background:#f6f7f9;color:#0f1f3d;display:grid;place-items:center;min-height:100vh;margin:0}
-main{background:#fff;border-radius:14px;padding:32px;max-width:420px;box-shadow:0 2px 12px rgba(15,31,61,.08)}a{color:#1f5eff}</style></head>
-<body><main><h1>${esc(title)}</h1><p>${esc(message)}</p>${deepLink ? `<p><a href="${esc(deepLink)}">Return to MetaAdz</a></p><script>location.href=${JSON.stringify(deepLink)}</script>` : ""}</main></body></html>`;
-  return new Response(body, { headers: { "Content-Type": "text/html; charset=utf-8" } });
 }
 
 export function registerConnectionRoutes(r: Router): void {
@@ -122,36 +102,7 @@ export function registerConnectionRoutes(r: Router): void {
   });
 
   // Meta redirects the browser here. Authenticated by the single-use state, not a JWT.
-  r.add("GET", "/connections/meta/callback", async (c) => {
-    const code = c.url.searchParams.get("code");
-    const state = c.url.searchParams.get("state");
-    if (!state) return htmlPage("Meta connection failed", "Missing state. Start again from the app.");
-    const st = must(await c.db.from("metaadz_oauth_states").delete().eq("state", state).select("*").maybeSingle(), "loading login state") as AnyObj | null;
-    if (!st || Date.parse(st.expires_at) < Date.now()) return htmlPage("Meta connection expired", "That link expired. Start again from the app.");
-    if (!code) return htmlPage("Meta connection cancelled", c.url.searchParams.get("error_description") ?? "No permissions were granted.", `metaadz://meta-connected?status=cancelled`);
-    const site = must(await c.db.from("metaadz_sites").select("*").eq("id", st.site_id).eq("owner_id", st.owner_id).single(), "loading site") as Site;
-    try {
-      const short = await metaGet<AnyObj>("oauth/access_token", "", {
-        client_id: env("METAADZ_META_APP_ID"), client_secret: env("METAADZ_META_APP_SECRET"), redirect_uri: metaRedirectUri(), code,
-      });
-      const long = await metaGet<AnyObj>("oauth/access_token", "", {
-        grant_type: "fb_exchange_token", client_id: env("METAADZ_META_APP_ID"), client_secret: env("METAADZ_META_APP_SECRET"), fb_exchange_token: short.access_token,
-      });
-      const token = long.access_token ?? short.access_token;
-      const perms = await metaGet<AnyObj>("me/permissions", token);
-      const granted = (perms.data ?? []).filter((p: AnyObj) => p.status === "granted").map((p: AnyObj) => p.permission);
-      const asset = await upsertAsset(c.db, site, "meta", {
-        status: "pending", status_detail: "Choose the ad account, Pixel and Page", scopes: granted,
-        token_expires_at: long.expires_in ? new Date(Date.now() + long.expires_in * 1000).toISOString() : null,
-      });
-      await putSecret(c.db, asset.id, "meta_access_token", token);
-      await audit(c.db, { owner_id: st.owner_id, site_id: site.id, actor: `user:${st.owner_id}`, route: "GET /connections/meta/callback", action: "connect_meta_oauth", detail: { scopes: granted } });
-      return htmlPage("Meta connected", "Return to the app to choose which ad account, Pixel and Page it may use.", `metaadz://meta-connected?status=ok&site_id=${site.id}`);
-    } catch (e) {
-      console.error("meta oauth", e);
-      return htmlPage("Meta connection failed", e instanceof Error ? e.message : "Unknown error");
-    }
-  }, { public: true });
+  r.add("GET", "/connections/meta/callback", async (c) => redirectTo(await finishMetaOAuth(c.db, c.url)), { public: true });
 
   // System-user token path (recommended for a single business): paste token in the app, stored encrypted.
   r.add("POST", "/connections/meta/token", async (c) => {

@@ -1,3 +1,4 @@
+import AuthenticationServices
 import MetaAdzKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -238,7 +239,7 @@ struct StripeConnectView: View {
 
 struct MetaConnectView: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.openURL) private var openURL
+    @Environment(\.webAuthenticationSession) private var webAuth
     let site: Site
     @State private var token = ""
     @State private var capiToken = ""
@@ -319,7 +320,17 @@ struct MetaConnectView: View {
 
     private func startOAuth() async {
         guard let api = app.api else { return }
-        do { openURL(try await api.metaLoginURL(siteId: site.id)) } catch { app.handle(error: error) }
+        busy = true
+        defer { busy = false }
+        do {
+            // Meta's login opens in a sheet that shares Safari's Facebook login (one tap if you're signed in there)
+            // and closes by itself when the server sends it back to metaadz://meta-connected.
+            let start = try await api.metaLoginURL(siteId: site.id)
+            let back = try await webAuth.authenticate(using: start, callbackURLScheme: "metaadz", preferredBrowserSession: .shared)
+            app.handle(url: back)
+        } catch let e as ASWebAuthenticationSessionError where e.code == .canceledLogin {
+            app.notify("Facebook login was closed before it finished.")
+        } catch { app.handle(error: error) }
     }
 
     private func saveToken() async {

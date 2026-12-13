@@ -20,6 +20,8 @@ additional_redirect_urls = ["metaadz://auth-callback"]
 #  - metaadz-stripe-webhook: Stripe-Signature HMAC
 #  - metaadz-track:          public site key + origin allow-list (write-only, no data returned)
 #  - metaadz-cron:           x-cron-secret header
+#  - metaadz-hands-free:     x-cron-secret header
+#  - metaadz-meta-callback:  single-use OAuth state (Meta redirects the browser here)
 [functions.metaadz-api]
 verify_jwt = false
 
@@ -30,4 +32,10 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.metaadz-cron]
+verify_jwt = false
+
+[functions.metaadz-hands-free]
+verify_jwt = false
+
+[functions.metaadz-meta-callback]
 verify_jwt = false
