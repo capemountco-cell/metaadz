@@ -5,6 +5,7 @@ import { optionalEnv } from "../_shared/env.ts";
 import { API_CORS, errorResponse, HttpError, json, readJson } from "../_shared/http.ts";
 import { type Ctx, Router, settingsLoader, siteLoader } from "./router.ts";
 import { registerAutomationRoutes } from "./routes_automation.ts";
+import { registerCompetitorRoutes } from "./routes_competitors.ts";
 import { registerConnectionRoutes } from "./routes_connections.ts";
 import { registerCreativeRoutes } from "./routes_creatives.ts";
 import { registerLiveRoutes } from "./routes_live.ts";
@@ -18,6 +19,7 @@ registerReportingRoutes(router);
 registerLiveRoutes(router);
 registerCreativeRoutes(router);
 registerAutomationRoutes(router);
+registerCompetitorRoutes(router);
 router.add("GET", "/health", async () => ({ ok: true }), { public: true });
 
 function routePath(url: URL): string {

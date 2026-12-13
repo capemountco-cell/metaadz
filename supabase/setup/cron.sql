@@ -23,7 +23,9 @@ select cron.schedule(
   $$
 );
 
--- Nightly: retention purge + full object sync.
+-- Nightly: retention purge + full object sync + competitor Ad Library sync (competitors not synced
+-- in the last 20 hours). metaadz-cron also runs the competitor job whenever "objects" is in the list,
+-- so an existing nightly schedule picks it up without being re-created.
 select cron.schedule(
   'metaadz-nightly',
   '17 7 * * *',
@@ -34,7 +36,7 @@ select cron.schedule(
       'Content-Type', 'application/json',
       'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'metaadz_cron_secret')
     ),
-    body := '{"jobs":["objects","retention"]}'::jsonb,
+    body := '{"jobs":["objects","retention","competitors"]}'::jsonb,
     timeout_milliseconds := 120000
   );
   $$

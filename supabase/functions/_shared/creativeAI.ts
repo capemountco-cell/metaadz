@@ -46,6 +46,8 @@ function systemPrompt(profile: BrandProfile): string {
     "Never write testimonials or anything that reads like one: no first-person customer voice (\"I made...\", \"my parents cried\"), no quotes, no star ratings.",
     "Write in the brand's own voice, warm and plain. Headlines must be under 40 characters (aim for 27 or fewer). Put the hook in the first 125 characters of the primary text.",
     "Prefer \"usually within a day\" over hard delivery promises.",
+    "State prices, the money-back guarantee and delivery timing only exactly as the product facts give them.",
+    "You may get a market signal about an angle. It is numbers only: never imitate, paraphrase or mention competitors or their ads; write original copy.",
     profile.ai_example_names?.length
       ? `If you mention the sample movie (${profile.ai_example_names.join(", ")}), say it's an example made with AI-generated photos.`
       : "",
@@ -61,13 +63,17 @@ function systemPrompt(profile: BrandProfile): string {
 
 const DEFAULT_MODEL = "gpt-5";
 
-export async function generateCreatives(profile: BrandProfile, opts: { angle: string; count: number; notes?: string; destinationUrl: string }): Promise<Array<GeneratedCreative & { lint: ReturnType<typeof lintCreative> }>> {
+export async function generateCreatives(
+  profile: BrandProfile,
+  opts: { angle: string; count: number; notes?: string; destinationUrl: string; marketBrief?: string },
+): Promise<Array<GeneratedCreative & { lint: ReturnType<typeof lintCreative> }>> {
   const apiKey = optionalEnv("OPENAI_API_KEY");
   if (!apiKey) throw new HttpError(501, "ai_not_configured", "AI drafting is off. Set the OPENAI_API_KEY server secret to enable it; the copy kit and manual drafts work without it.");
   const count = Math.min(Math.max(opts.count, 1), 6);
   const user = [
     `Write ${count} distinct ad variants for the angle: ${opts.angle}.`,
     opts.notes ? `Extra direction from the owner: ${opts.notes}` : "",
+    opts.marketBrief ? opts.marketBrief : "",
     `Destination: ${opts.destinationUrl}`,
   ].filter(Boolean).join("\n");
 

@@ -1,10 +1,14 @@
-// POST /functions/v1/metaadz-cron  (x-cron-secret header). Body: { jobs: ["capi_retry","insights","objects","automation","retention"] }
+// POST /functions/v1/metaadz-cron  (x-cron-secret header).
+// Body: { jobs: ["capi_retry","insights","objects","automation","retention","competitors"] }
+// "competitors" (Ad Library sync of active competitors not synced for 20 h) is part of the nightly set:
+// it runs when listed explicitly or alongside the nightly "objects" job.
 import { sendMetaEvents } from "../_shared/capiSender.ts";
 import { evaluateSite } from "../_shared/automationRunner.ts";
 import { adminClient, must, type Site } from "../_shared/db.ts";
 import { serverSecret } from "../_shared/env.ts";
 import { timingSafeEqual } from "../_shared/core/crypto.ts";
 import { syncInsights, syncObjects } from "../_shared/metaSync.ts";
+import { syncStaleCompetitors } from "../_shared/competitorSync.ts";
 
 Deno.serve(async (req) => {
   const secret = req.headers.get("x-cron-secret") ?? "";
@@ -29,6 +33,13 @@ Deno.serve(async (req) => {
       r.error = e instanceof Error ? e.message : String(e);
     }
     report[site.domain] = r;
+  }
+  if (jobs.includes("competitors") || jobs.includes("objects")) {
+    try {
+      report.competitors = await syncStaleCompetitors(db);
+    } catch (e) {
+      report.competitors = { error: e instanceof Error ? e.message : String(e) };
+    }
   }
   if (jobs.includes("retention")) {
     const { data } = await db.rpc("metaadz_purge_expired_attribution");

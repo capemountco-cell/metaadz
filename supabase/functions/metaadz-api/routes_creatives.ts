@@ -1,5 +1,8 @@
 import { OCS_VIDEO_HOOKS } from "../_shared/core/copyKit.ts";
 import { type BrandProfile, type CreativeInput, lintCreative, META_CTA_TYPES } from "../_shared/core/creativeLint.ts";
+import { siteScoreboard } from "../_shared/competitorSync.ts";
+import { angleBrief, isCompetitorAngle } from "../_shared/core/competitors.ts";
+import { localDate } from "../_shared/core/hourly.ts";
 import { generateCreatives } from "../_shared/creativeAI.ts";
 import { audit, must } from "../_shared/db.ts";
 import { HttpError, oneOf, optInt, optString, reqString } from "../_shared/http.ts";
@@ -101,14 +104,25 @@ export function registerCreativeRoutes(r: Router): void {
     const count = optInt(c.body, "count", 1, 6) ?? 3;
     const notes = optString(c.body, "notes", 1000) ?? undefined;
     const destinationUrl = optString(c.body, "destination_url", 2000) ?? `https://${site.domain}/`;
-    const variants = await generateCreatives(site.brand_profile as BrandProfile, { angle, count, notes, destinationUrl });
+    // One of our competitor-tracker angles: add the angle's Ad Library stats (numbers only, no competitor wording).
+    let marketBrief: string | undefined;
+    if (isCompetitorAngle(angle) && angle !== "other") {
+      try {
+        const board = await siteScoreboard(c.db, c.userId, site.id, localDate(new Date(), site.timezone));
+        const row = board.rows.find((r) => r.angle === angle);
+        if (row) marketBrief = angleBrief(row);
+      } catch (e) {
+        console.error("competitor scoreboard unavailable for drafting", e instanceof Error ? e.message : e);
+      }
+    }
+    const variants = await generateCreatives(site.brand_profile as BrandProfile, { angle, count, notes, destinationUrl, marketBrief });
     const rows = variants.map((v) => ({
       owner_id: c.userId, site_id: site.id, source: "ai", angle: v.angle || angle, headline: v.headline, primary_text: v.primary_text,
       description: v.description || null, call_to_action: v.call_to_action, cta_label: v.cta_label || null, video_brief: v.video_brief || null,
       destination_url: destinationUrl, lint: v.lint,
     }));
     const saved = rows.length ? must(await c.db.from("metaadz_creative_drafts").insert(rows).select("*"), "saving AI drafts") : [];
-    await audit(c.db, { owner_id: c.userId, site_id: site.id, actor: c.actor, route: "POST /creatives/generate", action: "ai_generate", detail: { angle, count: rows.length } });
+    await audit(c.db, { owner_id: c.userId, site_id: site.id, actor: c.actor, route: "POST /creatives/generate", action: "ai_generate", detail: { angle, count: rows.length, market_brief: !!marketBrief } });
     return saved;
   });
 
