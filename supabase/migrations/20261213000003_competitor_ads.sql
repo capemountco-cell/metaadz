@@ -71,3 +71,11 @@ language sql stable security definer set search_path = '' as $$
 $$;
 revoke all on function public.metaadz_server_secret(text) from public, anon, authenticated;
 grant execute on function public.metaadz_server_secret(text) to service_role;
+
+-- Single-owner lock (see 20261213000002_owner_lock.sql) for the competitor tables.
+drop trigger if exists metaadz_owner_lock on public.metaadz_competitors;
+create trigger metaadz_owner_lock before insert or update of owner_id on public.metaadz_competitors
+  for each row execute function public.metaadz_enforce_owner();
+drop trigger if exists metaadz_owner_lock on public.metaadz_competitor_ads;
+create trigger metaadz_owner_lock before insert or update of owner_id on public.metaadz_competitor_ads
+  for each row execute function public.metaadz_enforce_owner();
