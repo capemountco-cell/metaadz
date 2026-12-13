@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend (tests + type check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Unit tests (Stripe signatures, ledger, CAPI dedup, metrics, automation guards, creative lint)
+        working-directory: backend
+        run: npm test
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Type-check Edge Functions
+        working-directory: supabase/functions
+        run: deno check metaadz-api/index.ts metaadz-stripe-webhook/index.ts metaadz-track/index.ts metaadz-cron/index.ts
+      - name: Secret scan (source)
+        run: ./scripts/secret-scan.sh .
+
+  apple:
+    name: iOS + macOS apps
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app 2>/dev/null || true
+          xcodebuild -version
+          swift --version
+          brew install xcodegen
+      - name: Shared package tests
+        working-directory: Shared
+        run: swift test
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build iOS (unsigned)
+        run: |
+          mkdir -p build
+          xcodebuild -project MetaAdz.xcodeproj -scheme MetaAdz -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/ios \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build > build/ios-build.log 2>&1 || { grep -E "error:" -A3 build/ios-build.log | head -200; tail -50 build/ios-build.log; exit 1; }
+          tail -5 build/ios-build.log
+          test -d build/ios/Build/Products/Release-iphoneos/MetaAdz.app
+      - name: Package unsigned .ipa
+        run: |
+          mkdir -p dist/ipa/Payload
+          cp -R build/ios/Build/Products/Release-iphoneos/MetaAdz.app dist/ipa/Payload/
+          (cd dist/ipa && /usr/bin/zip -qry ../MetaAdz-unsigned.ipa Payload)
+          unzip -l dist/MetaAdz-unsigned.ipa | head -20
+          unzip -l dist/MetaAdz-unsigned.ipa | grep -q "Payload/MetaAdz.app/MetaAdz"
+      - name: Build macOS (ad-hoc signed)
+        run: |
+          xcodebuild -project MetaAdz.xcodeproj -scheme MetaAdzMac -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath build/mac \
+            CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" \
+            build > build/mac-build.log 2>&1 || { grep -E "error:" -A3 build/mac-build.log | head -200; tail -50 build/mac-build.log; exit 1; }
+          tail -5 build/mac-build.log
+          test -d build/mac/Build/Products/Release/MetaAdz.app
+          codesign --verify --deep --strict --verbose=2 build/mac/Build/Products/Release/MetaAdz.app
+          codesign -d --entitlements - build/mac/Build/Products/Release/MetaAdz.app
+      - name: Package .dmg
+        run: |
+          mkdir -p dist/dmg
+          cp -R build/mac/Build/Products/Release/MetaAdz.app dist/dmg/
+          ln -s /Applications dist/dmg/Applications
+          hdiutil create -volname MetaAdz -srcfolder dist/dmg -ov -format UDZO dist/MetaAdz-macOS.dmg
+          hdiutil verify dist/MetaAdz-macOS.dmg
+          (cd dist && ditto -c -k --keepParent ../build/mac/Build/Products/Release/MetaAdz.app MetaAdz-macOS-app.zip)
+      - name: Secret scan (artifacts, logs, client config)
+        run: ./scripts/secret-scan.sh dist/ipa dist/dmg build/ios-build.log build/mac-build.log ios macos
+      - name: Upload iOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MetaAdz-iOS-unsigned-ipa
+          path: dist/MetaAdz-unsigned.ipa
+          if-no-files-found: error
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MetaAdz-macOS
+          path: |
+            dist/MetaAdz-macOS.dmg
+            dist/MetaAdz-macOS-app.zip
+          if-no-files-found: error
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: build/*.log
+          if-no-files-found: ignore

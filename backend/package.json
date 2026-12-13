@@ -1,0 +1,13 @@
+{
+  "name": "metaadz-backend-tests",
+  "private": true,
+  "type": "module",
+  "description": "Unit tests for the Supabase Edge Function core logic (runs on Node 22+ with native TypeScript stripping).",
+  "scripts": {
+    "test": "node --test --experimental-strip-types test/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}
