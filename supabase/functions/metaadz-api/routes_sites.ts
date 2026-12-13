@@ -51,7 +51,7 @@ export async function seedOcsRules(db: Db, site: Site): Promise<void> {
       budget_cap_cents: OCS_SEASON.boost.cap_cents,
       conditions: { min_purchases: 2, window_days: 1, increase_pct: 25, min_budget_utilization: 0.9, stop_scaling_days_before_season_end: 1 },
     },
-    { ...base, name: "Pause everything after Christmas Eve", kind: "season_end_pause", scope_level: "campaign", conditions: { pause_at: OCS_SEASON.pause_at } },
+    { ...base, name: "Pause everything after Christmas Eve", kind: "season_end_pause", scope_level: "campaign", cooldown_hours: 24, conditions: { pause_at: OCS_SEASON.pause_at } },
   ]), "creating OCS rules");
 }
 
