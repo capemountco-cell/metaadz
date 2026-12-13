@@ -9,6 +9,7 @@ import { registerCompetitorRoutes } from "./routes_competitors.ts";
 import { registerConnectionRoutes } from "./routes_connections.ts";
 import { registerCreativeRoutes } from "./routes_creatives.ts";
 import { registerLiveRoutes } from "./routes_live.ts";
+import { registerPairingRoutes } from "./routes_pairing.ts";
 import { registerReportingRoutes } from "./routes_reporting.ts";
 import { registerSiteRoutes } from "./routes_sites.ts";
 
@@ -20,6 +21,7 @@ registerLiveRoutes(router);
 registerCreativeRoutes(router);
 registerAutomationRoutes(router);
 registerCompetitorRoutes(router);
+registerPairingRoutes(router);
 router.add("GET", "/health", async () => ({ ok: true }), { public: true });
 
 function routePath(url: URL): string {

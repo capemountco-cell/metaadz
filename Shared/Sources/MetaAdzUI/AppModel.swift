@@ -24,6 +24,8 @@ public final class AppModel {
     public var selectedSiteId: String? {
         didSet { UserDefaults.standard.set(selectedSiteId, forKey: "metaadz.selectedSite") }
     }
+    /// A QR sign-in request scanned on this (signed-in) device, waiting for the user to confirm.
+    public var pendingPairing: PairingRequest?
     /// Bumped to make screens reload (after a connection change, publish, etc.).
     public private(set) var refreshToken = 0
 
@@ -99,6 +101,12 @@ public final class AppModel {
         return false
     }
 
+    /// Called on the Mac once the iPhone approved the QR sign-in and the session was adopted.
+    public func didPairSignIn() async {
+        phase = .ready
+        await reloadBootstrap()
+    }
+
     public func signOut() async {
         if let auth = api?.auth { await auth.signOut() }
         bootstrap = nil
@@ -135,6 +143,10 @@ public final class AppModel {
     /// metaadz://meta-connected?status=ok&site_id=...
     public func handle(url: URL) {
         guard url.scheme == "metaadz" else { return }
+        if let request = PairingRequest(url: url) {
+            if phase == .ready { pendingPairing = request } else { toast = "Sign in on this device first, then scan the code again." }
+            return
+        }
         if url.host == "meta-connected" {
             let ok = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "status" }?.value == "ok"
             toast = ok ? "Meta connected. Now choose the ad account, Pixel and Page." : "Meta connection was cancelled."

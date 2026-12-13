@@ -18,6 +18,7 @@ public struct MetaAdzRoot<Content: View>: View {
             }
         }
         .appToasts()
+        .sheet(item: Binding(get: { app.pendingPairing }, set: { app.pendingPairing = $0 })) { PairingConfirmView(request: $0) }
         .task { if app.phase == .launching { await app.start() } }
         .onOpenURL { app.handle(url: $0) }
     }
@@ -90,7 +91,10 @@ public struct SignInView: View {
                     }
                     .padding(.vertical, 6)
                 }
-                Section(creating ? "Create account" : "Sign in") {
+                #if os(macOS)
+                if !creating { QRSignInSection() }
+                #endif
+                Section(creating ? "Create account" : "Sign in with email") {
                     TextField("Email", text: $email)
                         .autocorrectionDisabled()
                         #if os(iOS)

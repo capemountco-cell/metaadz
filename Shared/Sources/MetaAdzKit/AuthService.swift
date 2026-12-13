@@ -69,6 +69,12 @@ public actor AuthService {
         return s
     }
 
+    /// Adopts a session handed over by the server (QR sign-in). Same JSON shape as GoTrue's token response.
+    @discardableResult
+    public func adopt(tokenResponse data: Data) throws -> AuthSession {
+        try store(data)
+    }
+
     @discardableResult
     public func signIn(email: String, password: String) async throws -> AuthSession {
         let data = try await post("token", query: [URLQueryItem(name: "grant_type", value: "password")], body: ["email": email, "password": password])
